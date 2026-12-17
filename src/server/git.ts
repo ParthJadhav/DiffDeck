@@ -277,6 +277,18 @@ function parseGitPathToken(input: string, startIndex: number): GitPathToken | nu
 }
 
 function findUnquotedNewPathSeparator(rest: string): number {
+  // A path can itself contain " b/". For unchanged names the two sides
+  // have equal length, even when Git omits the --- and +++ lines.
+  const middle = (rest.length - 1) / 2;
+  if (
+    Number.isInteger(middle) &&
+    rest.startsWith("a/") &&
+    rest.startsWith(" b/", middle) &&
+    rest.slice(2, middle) === rest.slice(middle + 3)
+  ) {
+    return middle;
+  }
+
   let index = 0;
   while (index < rest.length) {
     if (rest[index] === '"') {

@@ -143,6 +143,19 @@ describe("buildDiffSession", () => {
     expect(session.fileDiffs.get("weird\ttab.txt")?.prevName).toBe("plain.txt");
   });
 
+  test("mode-only changes preserve embedded b/ separators without file markers", async () => {
+    const path = "folder b/sub b/name.txt";
+    const repo = await createRepoWithModifiedFile(path);
+    runGit(repo, ["restore", "--worktree", "--", path]);
+    runGit(repo, ["update-index", "--chmod=+x", "--", path]);
+    const raw = runGit(repo, ["diff", "--cached", "--no-color"]);
+    expect(raw).toContain("old mode 100644");
+    expect(raw).not.toContain("+++");
+    const session = buildDiffSessionFromRawDiff(repo, repo, ["HEAD"], raw);
+    expect(session.files.map((file) => file.path)).toEqual([path]);
+    expect(session.fileDiffs.get(path)?.prevName).toBeUndefined();
+  });
+
   test("uses file marker paths when unquoted diff headers contain b/ inside the path", async () => {
     const weirdPath = "folder b/name.txt";
     const repo = await createRepoWithModifiedFile(weirdPath);
