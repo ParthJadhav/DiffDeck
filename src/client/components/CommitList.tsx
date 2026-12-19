@@ -8,11 +8,6 @@ function formatDate(value: string): string {
   return Number.isNaN(date.getTime()) ? "" : commitDate.format(date);
 }
 
-/**
- * What the author said the change is for, before the reviewer reads how it
- * was done: every commit in the reviewed range, oldest first, with its full
- * message. Read-only by design; the diff stays the place where review happens.
- */
 export function CommitList({ commits }: { commits: readonly DiffCommit[] }) {
   return (
     <ol aria-label="Commits in this diff" className="h-full space-y-1.5 overflow-y-auto p-2">

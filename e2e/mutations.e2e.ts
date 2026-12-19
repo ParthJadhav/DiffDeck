@@ -308,6 +308,10 @@ test("a commit range opens with the author's commit messages one tab away", asyn
   git(repo, "commit", "-qm", "Document the retry budget");
   const server = await launchDiffdeck(repo, ["main...feature"]);
   try {
+    // Loading an existing snapshot must not mix in newer commits.
+    writeRepoFile(repo, "later.txt", "Not in this review yet.\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "Advance feature after startup");
     await page.goto(`${server.baseURL}/`);
     await expect(page.locator('[data-file-path="retry.ts"]')).toBeVisible();
     const sidebar = page.getByRole("complementary", { name: "Changed files and review controls" });

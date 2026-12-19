@@ -63,6 +63,7 @@ describe("commits under review", () => {
   });
 
   test("reflows hard-wrapped prose but keeps lists and paragraphs", () => {
+    expect(unwrapProse("x".repeat(80_000))).toHaveLength(80_000);
     const wrapped = `${"word ".repeat(12)}wrapped\nhere.\n\n- item ${"x".repeat(60)}\n- next\nShort\nline`;
     expect(unwrapProse(wrapped)).toBe(wrapped.replace("wrapped\nhere", "wrapped here"));
   });

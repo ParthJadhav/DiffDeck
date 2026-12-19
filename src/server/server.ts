@@ -7,7 +7,6 @@ import { extname, join } from "node:path";
 import { tmpdir } from "node:os";
 import type { AddressInfo } from "node:net";
 import { buildCacheKey } from "./cacheKey.js";
-import { listCommits } from "./commits.js";
 import type { DiffSource } from "./diffSource.js";
 import {
   isDiffWhitespaceMode,
@@ -62,7 +61,7 @@ function serializeSession(
     currentDirectory: session.currentDirectory,
     diffArgs: session.diffArgs,
     files: session.files,
-    commits: listCommits(session.repoRoot, session.diffArgs),
+    commits: session.commits,
     preferences: {
       whitespaceMode: source.whitespaceMode(),
     },

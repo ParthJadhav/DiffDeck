@@ -1,11 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { COMMIT_LIMIT, type DiffCommit } from "./protocol.js";
 
-/**
- * The commit range a `git diff` invocation covers, or null when it compares
- * only the working tree or index (nothing has been committed to explain) or
- * when the arguments are too unusual to map onto a range without guessing.
- */
+/** Skip working-tree and index reviews or arguments without a clear range. */
 export function commitRange(diffArgs: readonly string[]): { from: string; to: string } | null {
   const separator = diffArgs.indexOf("--");
   const options = separator === -1 ? diffArgs : diffArgs.slice(0, separator);
