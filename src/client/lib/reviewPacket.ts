@@ -60,6 +60,7 @@ export function formatReviewPacketMarkdown(packet: ReviewPacket): string {
     `- Progress: ${packet.progress.viewedFiles}/${packet.progress.totalFiles} files viewed`,
   ].join("\n");
   const summary = packet.summary ? `\n\n## Review summary\n\n${packet.summary}` : "";
+  if (summary && packet.comments.length === 0) return header + summary;
   const comments = formatCommentExport(packet.comments);
   return `${header}${summary}\n\n${comments.length === 0 ? "No review comments." : comments}`;
 }

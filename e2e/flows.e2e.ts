@@ -257,25 +257,25 @@ test("a review summary hands off alone, survives reload, clears, and joins notes
   });
   await page.getByRole("tab", { name: /^Notes/ }).click();
   const summary = page.getByRole("textbox", { name: "Review summary" });
-  await summary.fill("Looks good; no changes needed.");
+  await summary.fill("Looks good. No changes needed.");
   await summary.press("Escape");
   await expect(summary).not.toBeFocused();
   await page.goto("/?file=src%2Fapp.ts");
   await page.getByRole("tab", { name: /^Notes/ }).click();
-  await expect(summary).toHaveValue("Looks good; no changes needed.");
+  await expect(summary).toHaveValue("Looks good. No changes needed.");
   await page.getByRole("button", { name: "Copy review summary for agent" }).click();
   await expect
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-    .toContain("## Review summary\n\nLooks good; no changes needed.\n\nNo review comments.");
+    .toMatch(/## Review summary\n\nLooks good\. No changes needed\.$/);
   const terminal = page.waitForRequest((request) => request.url().endsWith("/api/review-packet"));
   await page.getByRole("button", { name: "Send review packet to terminal" }).click();
   expect((await terminal).postDataJSON()).toMatchObject({
-    summary: "Looks good; no changes needed.",
+    summary: "Looks good. No changes needed.",
   });
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download review packet as JSON" }).click();
   const text = (await (await (await download).createReadStream()).toArray()).join("");
-  expect(JSON.parse(text)).toMatchObject({ summary: "Looks good; no changes needed.", version: 2 });
+  expect(JSON.parse(text)).toMatchObject({ summary: "Looks good. No changes needed.", version: 2 });
 
   await page.getByRole("button", { name: "Clear review summary" }).click();
   await expect(summary).toBeFocused();

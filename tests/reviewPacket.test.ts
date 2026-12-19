@@ -68,14 +68,12 @@ describe("ReviewPacket", () => {
     };
     const clean = createReviewPacket({ ...base, summary: "  Looks good.\n" });
     expect(clean.summary).toBe("Looks good.");
-    expect(formatReviewPacketMarkdown(clean)).toEndWith(
-      "## Review summary\n\nLooks good.\n\nNo review comments.",
-    );
+    expect(formatReviewPacketMarkdown(clean)).toEndWith("## Review summary\n\nLooks good.");
 
     const blank = JSON.parse(formatReviewPacketJson(createReviewPacket({ ...base, summary: " " })));
     expect(blank).toMatchObject({ version: 2, comments: [] });
     expect("summary" in blank).toBe(false);
-    expect(formatReviewPacketMarkdown(createReviewPacket(base))).not.toContain("Review summary");
+    expect(formatReviewPacketMarkdown(createReviewPacket(base))).toEndWith("No review comments.");
 
     const mixed = formatReviewPacketMarkdown(
       createReviewPacket({ ...base, comments: packet.comments, summary: "Ship after fixes" }),
