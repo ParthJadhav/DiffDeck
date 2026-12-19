@@ -1,4 +1,5 @@
 import "./nodeCompat.js";
+import { listCommits } from "./commits.js";
 import { processFile, processPatch, type FileContents, type FileDiffMetadata } from "@pierre/diffs";
 import type { GitStatus } from "@pierre/trees";
 import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
@@ -814,6 +815,7 @@ export function buildDiffSessionFromRawDiff(
   rawDiff: string,
   options?: DiffBuildOptions,
 ): DiffSession {
+  const commits = listCommits(repoRoot, diffArgs);
   const logger = createLogger(options);
   logger?.(`repo root: ${repoRoot}`);
   logger?.(`working directory: ${currentDirectory}`);
@@ -930,6 +932,7 @@ export function buildDiffSessionFromRawDiff(
     currentDirectory: currentDirectoryDisplay,
     diffArgs,
     files,
+    commits,
     fileDiffs,
     unresolvedFiles,
     rawDiff,

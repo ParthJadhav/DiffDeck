@@ -33,6 +33,19 @@ export interface DiffFileSummary {
   isBinary?: boolean;
 }
 
+/** Newest commits kept when a range is longer than a reviewer can read. */
+export const COMMIT_LIMIT = 100;
+
+/** One commit inside the reviewed range, with the author's own explanation. */
+export interface DiffCommit {
+  sha: string;
+  author: string;
+  /** Author date, ISO 8601. */
+  date: string;
+  subject: string;
+  body: string;
+}
+
 /** GET /api/session and POST /api/preferences. */
 export interface SessionPayload {
   snapshotId: string;
@@ -40,6 +53,8 @@ export interface SessionPayload {
   currentDirectory: string;
   diffArgs: string[];
   files: DiffFileSummary[];
+  /** Commits the diff covers, oldest first; empty for working-tree and index diffs. */
+  commits?: DiffCommit[];
   preferences?: {
     whitespaceMode: DiffWhitespaceMode;
   };

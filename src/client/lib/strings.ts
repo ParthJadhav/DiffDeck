@@ -11,3 +11,8 @@ export function sanitizeStringArray(value: unknown): string[] {
     ? sortedStrings(new Set(value.filter((item): item is string => typeof item === "string")))
     : [];
 }
+
+/** Rejoin prose hard-wrapped near 72 columns so it reflows to a narrow column. */
+export function unwrapProse(text: string): string {
+  return text.replace(/^(.{50,})\n(?=[A-Za-z(`"'])/gm, "$1 ");
+}

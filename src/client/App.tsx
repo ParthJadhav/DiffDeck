@@ -480,6 +480,7 @@ function useDiffDeckSessionModel({
   );
 
   const sidebarProps = {
+    commits: session.commits,
     diffArgs: session.diffArgs,
     fileOrder: reviewSession.state.fileOrder,
     files: visibleFiles,

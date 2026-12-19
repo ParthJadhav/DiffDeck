@@ -23,6 +23,7 @@ function createSession(name: string): DiffSession {
     repoRoot: `/repo/${name}`,
     currentDirectory: `/repo/${name}`,
     diffArgs: [],
+    commits: [],
     files: [
       {
         path: `${name}.txt`,

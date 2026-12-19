@@ -1,5 +1,5 @@
 import type { FileDiffMetadata } from "@pierre/diffs";
-import type { DiffFileSummary, DiffWhitespaceMode } from "./protocol.js";
+import type { DiffCommit, DiffFileSummary, DiffWhitespaceMode } from "./protocol.js";
 
 export interface DiffSession {
   snapshotId: string;
@@ -7,6 +7,7 @@ export interface DiffSession {
   currentDirectory: string;
   diffArgs: string[];
   files: DiffFileSummary[];
+  commits: DiffCommit[];
   fileDiffs: Map<string, FileDiffMetadata>;
   unresolvedFiles: Map<string, string>;
   rawDiff: string;

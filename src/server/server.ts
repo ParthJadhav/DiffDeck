@@ -61,6 +61,7 @@ function serializeSession(
     currentDirectory: session.currentDirectory,
     diffArgs: session.diffArgs,
     files: session.files,
+    commits: session.commits,
     preferences: {
       whitespaceMode: source.whitespaceMode(),
     },
