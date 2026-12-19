@@ -246,6 +246,58 @@ test("comment lifecycle: edit, persist, delete, packet actions, clear all", asyn
   await expect(page.getByRole("button", { name: /^Copy \d+ note/ })).toBeHidden();
 });
 
+test("a review summary hands off alone, survives reload, clears, and joins notes", async ({
+  context,
+  diagnostics,
+  page,
+}) => {
+  void diagnostics;
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], {
+    origin: "http://127.0.0.1:4187",
+  });
+  await page.getByRole("tab", { name: /^Notes/ }).click();
+  const summary = page.getByRole("textbox", { name: "Review summary" });
+  await summary.fill("Looks good; no changes needed.");
+  await summary.press("Escape");
+  await expect(summary).not.toBeFocused();
+  await page.goto("/?file=src%2Fapp.ts");
+  await page.getByRole("tab", { name: /^Notes/ }).click();
+  await expect(summary).toHaveValue("Looks good; no changes needed.");
+  await page.getByRole("button", { name: "Copy review summary for agent" }).click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toContain("## Review summary\n\nLooks good; no changes needed.\n\nNo review comments.");
+  const terminal = page.waitForRequest((request) => request.url().endsWith("/api/review-packet"));
+  await page.getByRole("button", { name: "Send review packet to terminal" }).click();
+  expect((await terminal).postDataJSON()).toMatchObject({
+    summary: "Looks good; no changes needed.",
+  });
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download review packet as JSON" }).click();
+  const text = (await (await (await download).createReadStream()).toArray()).join("");
+  expect(JSON.parse(text)).toMatchObject({ summary: "Looks good; no changes needed.", version: 2 });
+
+  await page.getByRole("button", { name: "Clear review summary" }).click();
+  await expect(summary).toBeFocused();
+  await expect(page.getByRole("region", { name: "Comment actions" })).toBeHidden();
+
+  await summary.fill("Ship after the naming fix");
+  await page
+    .locator('[data-file-path="src/app.ts"]')
+    .getByRole("button", { name: "Add file-level note to src/app.ts" })
+    .click();
+  await page.getByRole("textbox", { name: "File-level note for src/app.ts" }).fill("Rename it");
+  await page.getByRole("button", { name: "Add note" }).click();
+  await page.getByRole("tab", { name: /^Notes/ }).click();
+  await expect(
+    page.getByRole("button", { name: "Copy 1 note and summary for agent" }),
+  ).toBeVisible();
+  await page.getByText("Preview exact packet", { exact: true }).click();
+  await expect(page.getByLabel("Exact markdown review packet")).toContainText(
+    "Ship after the naming fix\n\nAddress these diff review comments:",
+  );
+});
+
 test("deep links with line and side land on the requested change", async ({
   diagnostics,
   page,

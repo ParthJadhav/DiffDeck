@@ -8,6 +8,9 @@ All notable changes to DiffDeck. Versions follow [Semantic Versioning](https://s
 
 - **Commits tab for range diffs.** A diff that covers commits now shows them in the sidebar, oldest
   first, with author, date, and full message. Working-tree and staged reviews are unchanged.
+- **Review summary in Notes.** An optional overall note joins every handoff, even with no other
+  notes. Packets stay version 2 and gain `summary` only when one is written; a summary from an
+  earlier snapshot is held back until you keep it.
 
 ## [0.9.0] — 2026-11-08
 

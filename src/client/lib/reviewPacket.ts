@@ -7,6 +7,8 @@ export interface ReviewPacketInput {
   diffArgs: readonly string[];
   repoRoot: string;
   snapshotId: string;
+  /** Overall reviewer note; blank means none. */
+  summary?: string;
   totalFiles: number;
   viewedFiles: number;
 }
@@ -15,6 +17,8 @@ export interface ReviewPacket {
   version: typeof REVIEW_PACKET_VERSION;
   repository: { root: string; diffArgs: string[]; snapshotId: string };
   progress: { totalFiles: number; viewedFiles: number };
+  /** Present only when the reviewer wrote one, so older v2 readers are unaffected. */
+  summary?: string;
   comments: Array<
     CommentExportRecord & {
       contextLines: Array<CommentExportRecord["contextLines"][number]>;
@@ -24,6 +28,7 @@ export interface ReviewPacket {
 }
 
 export function createReviewPacket(input: ReviewPacketInput): ReviewPacket {
+  const summary = input.summary?.trim() ?? "";
   return {
     version: REVIEW_PACKET_VERSION,
     repository: {
@@ -32,6 +37,7 @@ export function createReviewPacket(input: ReviewPacketInput): ReviewPacket {
       snapshotId: input.snapshotId,
     },
     progress: { totalFiles: input.totalFiles, viewedFiles: input.viewedFiles },
+    ...(summary.length > 0 ? { summary } : {}),
     comments: input.comments.map((comment) => ({
       ...comment,
       body: comment.body.trim(),
@@ -53,8 +59,9 @@ export function formatReviewPacketMarkdown(packet: ReviewPacket): string {
     `- Diff arguments: ${packet.repository.diffArgs.length > 0 ? packet.repository.diffArgs.map((arg) => `\`${arg}\``).join(" ") : "working tree"}`,
     `- Progress: ${packet.progress.viewedFiles}/${packet.progress.totalFiles} files viewed`,
   ].join("\n");
+  const summary = packet.summary ? `\n\n## Review summary\n\n${packet.summary}` : "";
   const comments = formatCommentExport(packet.comments);
-  return comments.length === 0 ? `${header}\n\nNo review comments.` : `${header}\n\n${comments}`;
+  return `${header}${summary}\n\n${comments.length === 0 ? "No review comments." : comments}`;
 }
 
 export function formatReviewPacketJson(packet: ReviewPacket): string {

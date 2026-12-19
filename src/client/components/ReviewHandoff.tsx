@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Braces, Check, Copy, Download, Eye, FileText, Send, Trash2, X } from "lucide-react";
 import { api } from "../lib/api.js";
 import {
@@ -9,7 +9,9 @@ import {
 } from "../lib/reviewPacket.js";
 import { cn } from "../lib/cn.js";
 import { copyTextToClipboard } from "../lib/clipboard.js";
+import type { ReviewSummary } from "../lib/reviewSession.js";
 import { Button } from "./ui/button.js";
+import { Textarea } from "./ui/textarea.js";
 
 type CopyStatus = "idle" | "copied" | "failed";
 
@@ -18,16 +20,26 @@ function useReviewPacket({
   diffArgs,
   repoRoot,
   snapshotId,
+  summary,
   totalFiles,
   viewedFiles,
 }: ReviewPacketInput) {
   const packet = useMemo(
-    () => createReviewPacket({ comments, diffArgs, repoRoot, snapshotId, totalFiles, viewedFiles }),
-    [comments, diffArgs, repoRoot, snapshotId, totalFiles, viewedFiles],
+    () =>
+      createReviewPacket({
+        comments,
+        diffArgs,
+        repoRoot,
+        snapshotId,
+        summary,
+        totalFiles,
+        viewedFiles,
+      }),
+    [comments, diffArgs, repoRoot, snapshotId, summary, totalFiles, viewedFiles],
   );
   const markdown = useMemo(() => formatReviewPacketMarkdown(packet), [packet]);
   const json = useMemo(() => formatReviewPacketJson(packet), [packet]);
-  return { json, markdown };
+  return { hasSummary: packet.summary != null, json, markdown };
 }
 
 function noteNoun(count: number): string {
@@ -39,7 +51,7 @@ function noteNoun(count: number): string {
  * the JSON packet, or print it in the terminal that launched DiffDeck.
  */
 export function HandoffBar(props: ReviewPacketInput) {
-  const { json, markdown } = useReviewPacket(props);
+  const { hasSummary, json, markdown } = useReviewPacket(props);
   const [copyStatus, setCopyStatus] = useState<CopyStatus>("idle");
   const [statusMessage, setStatusMessage] = useState("");
   const count = props.comments.length;
@@ -53,7 +65,10 @@ export function HandoffBar(props: ReviewPacketInput) {
     return () => window.clearTimeout(timer);
   }, [copyStatus]);
 
-  if (count === 0) return null;
+  if (count === 0 && !hasSummary) return null;
+  const copyLabel = count === 0 ? "Copy summary" : `Copy ${count} ${noteNoun(count)}`;
+  const copyName =
+    count === 0 ? "Copy review summary" : copyLabel + (hasSummary ? " and summary" : "");
 
   const report = (status: CopyStatus, message: string) => {
     setCopyStatus(status);
@@ -85,7 +100,7 @@ export function HandoffBar(props: ReviewPacketInput) {
     >
       <Button
         onClick={handleCopy}
-        aria-label={`Copy ${count} ${noteNoun(count)} for agent`}
+        aria-label={`${copyName} for agent`}
         title="Copy notes with code context, ready to paste into your agent"
         className="h-8 min-w-0 flex-1 justify-start gap-2 rounded-md px-2.5 text-[12px]"
       >
@@ -113,10 +128,13 @@ export function HandoffBar(props: ReviewPacketInput) {
             )}
           />
         </span>
-        <span className="min-w-0 truncate">
-          Copy {count} {noteNoun(count)}
-        </span>
-        <span className="app-handoff-hint ml-auto shrink-0 text-[10.5px] font-normal">
+        <span className="min-w-0 truncate">{copyLabel}</span>
+        <span
+          className={cn(
+            "app-handoff-hint ml-auto shrink-0 text-[10.5px] font-normal",
+            count === 0 && "hidden",
+          )}
+        >
           for agent
         </span>
       </Button>
@@ -155,7 +173,7 @@ export function PacketPreview({
   onClearAll,
   ...source
 }: ReviewPacketInput & { onClearAll: () => void }) {
-  const { json, markdown } = useReviewPacket(source);
+  const { hasSummary, json, markdown } = useReviewPacket(source);
   const [previewFormat, setPreviewFormat] = useState<"markdown" | "json">("markdown");
   const [clearConfirmation, setClearConfirmation] = useState({ active: false, commentCount: 0 });
   const count = source.comments.length;
@@ -170,7 +188,7 @@ export function PacketPreview({
     return () => window.clearTimeout(timer);
   }, [isConfirmingClear]);
 
-  if (count === 0) return null;
+  if (count === 0 && !hasSummary) return null;
 
   const handleClearClick = () => {
     if (!isConfirmingClear) {
@@ -228,12 +246,90 @@ export function PacketPreview({
         className={cn(
           "h-8 w-full justify-start rounded-md px-2.5 text-[11.5px]",
           !isConfirmingClear && "text-muted-foreground hover:text-destructive",
+          count === 0 && "hidden",
         )}
         size="xs"
       >
         <Trash2 aria-hidden="true" className="size-3.5" />
         {isConfirmingClear ? "Click again to delete all notes" : "Clear all notes"}
       </Button>
+    </div>
+  );
+}
+
+/**
+ * One overall note for the review (context, or a clean "looks good"). A summary
+ * from an earlier snapshot stays visible but is left out until it is kept.
+ */
+export function ReviewSummaryField({
+  onChange,
+  snapshotId,
+  summary,
+}: {
+  onChange: (body: string) => void;
+  snapshotId: string;
+  summary: ReviewSummary | null;
+}) {
+  const id = useId();
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const body = summary?.body ?? "";
+  const stale = summary != null && summary.snapshotId !== snapshotId;
+  return (
+    <div className="flex flex-col gap-1 text-[11.5px]">
+      <div className="flex min-h-6 items-center gap-2 px-0.5">
+        <label htmlFor={id} className="font-medium text-foreground">
+          Review summary
+        </label>
+        {body.length > 0 ? (
+          <Button
+            aria-label="Clear review summary"
+            className="ml-auto h-6 px-1.5 text-[10.5px] text-muted-foreground"
+            onClick={() => {
+              onChange("");
+              textarea.current?.focus();
+            }}
+            size="xs"
+            variant="ghost"
+          >
+            Clear
+          </Button>
+        ) : (
+          <span className="ml-auto text-[10.5px] text-muted-foreground">Optional</span>
+        )}
+      </div>
+      <Textarea
+        aria-describedby={stale ? `${id}-stale` : undefined}
+        className="min-h-14 resize-y px-2 py-1.5 text-xs"
+        id={id}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape") return;
+          event.preventDefault();
+          event.currentTarget.blur();
+        }}
+        placeholder="Overall verdict or context for your agent"
+        ref={textarea}
+        rows={2}
+        value={body}
+      />
+      {stale ? (
+        <div
+          id={`${id}-stale`}
+          className="flex items-center gap-2 rounded-md bg-warning-muted px-2 py-1 text-[10.5px] leading-4 text-warning-foreground"
+        >
+          <span className="min-w-0 flex-1">
+            Written for an earlier snapshot, so it is left out of the handoff.
+          </span>
+          <Button
+            className="h-6 shrink-0 px-1.5 text-[10.5px]"
+            onClick={() => onChange(body)}
+            size="xs"
+            variant="outline"
+          >
+            Keep
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -114,6 +114,21 @@ describe("ReviewSession", () => {
     });
   });
 
+  test("keeps the review summary stamped with the snapshot it was written for", () => {
+    const state = createReviewSession(first);
+    state.reviewSummary = { body: "Looks good", snapshotId: "snapshot-1" };
+    const raw = serializeReviewSession(state);
+    expect(parseReviewSession(raw, first).reviewSummary).toEqual(state.reviewSummary);
+    expect(parseReviewSession(raw, { ...first, snapshotId: "snapshot-2" }).reviewSummary).toEqual(
+      state.reviewSummary,
+    );
+    for (const reviewSummary of [undefined, { body: 3 }, { body: "", snapshotId: "x" }]) {
+      expect(
+        parseReviewSession(JSON.stringify({ ...state, reviewSummary }), first).reviewSummary,
+      ).toBeNull();
+    }
+  });
+
   test("falls back safely for corrupt and old persistence", () => {
     expect(parseReviewSession(null, first)).toEqual(createReviewSession(first));
     expect(parseReviewSession("not json", first)).toEqual(createReviewSession(first));

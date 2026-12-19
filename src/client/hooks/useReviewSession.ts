@@ -36,6 +36,8 @@ export interface UseReviewSessionResult {
   setFileViewMode: (mode: FileViewMode) => void;
   setReviewMode: (mode: ReviewMode) => void;
   setReviewSurface: (surface: ReviewSurface) => void;
+  /** Saves the overall summary for the current snapshot; blank clears it. */
+  setReviewSummary: (body: string) => void;
   setSelectedPath: (path: string | null) => void;
   setViewed: (path: string, value: boolean) => void;
   removeCommentsByStatus: (status: "resolved" | "stale") => void;
@@ -223,6 +225,14 @@ export function useReviewSession(
     );
   }, []);
 
+  const setReviewSummary = useCallback((body: string) => {
+    setState((current) => ({
+      ...current,
+      reviewSummary:
+        body.length === 0 ? null : { body, snapshotId: snapshotRef.current.snapshotId },
+    }));
+  }, []);
+
   return {
     state,
     collapsedPaths,
@@ -237,6 +247,7 @@ export function useReviewSession(
     setFileOrder,
     setFileViewMode,
     setReviewMode,
+    setReviewSummary,
     setReviewSurface,
     setSelectedPath,
     setViewed,
