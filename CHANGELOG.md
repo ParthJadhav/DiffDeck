@@ -2,6 +2,13 @@
 
 All notable changes to DiffDeck. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Commits tab for range diffs.** A diff that covers commits now shows them in the sidebar, oldest
+  first, with author, date, and full message. Working-tree and staged reviews are unchanged.
+
 ## [0.9.0] — 2026-11-08
 
 Hunk actions write exactly the hunk you clicked. This release fixes several cases where stage,

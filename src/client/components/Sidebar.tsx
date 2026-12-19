@@ -11,15 +11,18 @@ import { buildHeader, describeDiffScope } from "../lib/diff.js";
 import { cn } from "../lib/cn.js";
 import type { FileOrder, FileViewMode } from "../lib/reviewSession.js";
 import { countActiveFilters, emptyReviewFilters, type ReviewFilters } from "../lib/fileFilters.js";
-import type { DiffFileSummary } from "../../server/protocol.js";
+import { COMMIT_LIMIT, type DiffCommit, type DiffFileSummary } from "../../server/protocol.js";
+import { CommitList } from "./CommitList.js";
 import { FILE_SEARCH_INPUT_ID, FileList } from "./FileList.js";
 import { ReviewFiltersBar } from "./ReviewFiltersBar.js";
 import { Button } from "./ui/button.js";
 import { onAppEvent } from "../lib/appEvents.js";
 
-type SidebarTab = "files" | "notes";
+type SidebarTab = "files" | "notes" | "commits";
 
 export interface SidebarProps {
+  /** Commits the diff covers; the Commits tab exists only when there are some. */
+  commits?: readonly DiffCommit[];
   diffArgs: string[];
   fileOrder: FileOrder;
   files: readonly DiffFileSummary[];
@@ -55,6 +58,7 @@ export interface SidebarProps {
  * being worked through; then stepping controls and the agent handoff.
  */
 export function Sidebar({
+  commits = [],
   diffArgs,
   fileOrder,
   files,
@@ -81,10 +85,15 @@ export function Sidebar({
   viewedCount,
   viewedPaths,
 }: SidebarProps) {
-  const [tab, setTab] = useState<SidebarTab>("files");
+  const [selectedTab, setTab] = useState<SidebarTab>("files");
+  // A refresh can empty the range; never strand the reviewer on a tab that is gone.
+  const tab = selectedTab === "commits" && commits.length === 0 ? "files" : selectedTab;
   const tabsId = useId();
   const diffLabel = buildHeader(diffArgs);
-  const diffScope = describeDiffScope(diffArgs);
+  const commitCount = `${commits.length}${commits.length >= COMMIT_LIMIT ? "+" : ""}`;
+  const diffScope =
+    describeDiffScope(diffArgs) ??
+    (commits.length > 0 ? `${commitCount} ${commits.length === 1 ? "commit" : "commits"}` : null);
   const repoName = repoRoot.split(/[\\/]/).filter(Boolean).at(-1) ?? repoRoot;
   const safeViewed = Math.min(viewedCount, totalFileCount);
   const progress = totalFileCount === 0 ? 0 : (safeViewed / totalFileCount) * 100;
@@ -107,7 +116,10 @@ export function Sidebar({
   const handleTabKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
-    const next: SidebarTab = tab === "files" ? "notes" : "files";
+    const tabs: SidebarTab[] =
+      commits.length > 0 ? ["files", "notes", "commits"] : ["files", "notes"];
+    const step = event.key === "ArrowRight" ? 1 : tabs.length - 1;
+    const next = tabs[(tabs.indexOf(tab) + step) % tabs.length];
     setTab(next);
     document.getElementById(`${tabsId}-${next}-tab`)?.focus();
   };
@@ -285,6 +297,17 @@ export function Sidebar({
             />
           ) : null}
         </SidebarTabButton>
+        {commits.length > 0 ? (
+          <SidebarTabButton
+            id={tabsId}
+            tab="commits"
+            selected={tab === "commits"}
+            onSelect={setTab}
+          >
+            Commits
+            <span className="app-tab-count">{commitCount}</span>
+          </SidebarTabButton>
+        ) : null}
       </div>
 
       {/* Both panels stay laid out so the file list keeps its scroll position
@@ -320,6 +343,16 @@ export function Sidebar({
         >
           {notesPanel}
         </div>
+        {tab === "commits" && commits.length > 0 ? (
+          <div
+            role="tabpanel"
+            id={`${tabsId}-commits-panel`}
+            aria-labelledby={`${tabsId}-commits-tab`}
+            className="absolute inset-0"
+          >
+            <CommitList commits={commits} />
+          </div>
+        ) : null}
       </div>
 
       {footer != null ? (

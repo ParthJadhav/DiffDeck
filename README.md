@@ -103,6 +103,8 @@ fallback.
 The sidebar is built around the review loop. Its header states which diff you are looking at and
 how far through it you are. The Files tab lists every change as a tree or a flat list with status,
 `+/−`, note counts, and a viewed ring you can tick without leaving your place; `/` searches it.
+When the diff covers commits (`main...feature`, `HEAD~3 HEAD`), a Commits tab lists them oldest
+first with their full messages, so you can read what the author intended before reading the code.
 The Notes tab holds every note grouped by file, and once notes exist the footer offers Copy for
 agent, JSON download, and Send to terminal. Use the compact review navigator to move between
 visible files, unviewed files, and changed hunks, or switch to persisted focus mode when one file

@@ -292,3 +292,46 @@ test("merge conflicts render the unresolved file and gate the accessible patch",
     fixture.cleanup();
   }
 });
+
+test("a commit range opens with the author's commit messages one tab away", async ({
+  diagnostics,
+  page,
+}) => {
+  void diagnostics;
+  const fixture = createRepo({ "retry.ts": "export const attempts = Infinity;\n" });
+  const { repo } = fixture;
+  git(repo, "checkout", "-qb", "feature");
+  writeRepoFile(repo, "retry.ts", "export const attempts = 3;\n");
+  git(repo, "commit", "-aqm", "Cap retries at three", "-m", "Unbounded retries hid outages.");
+  writeRepoFile(repo, "README.md", "Retries stop after three attempts.\n");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "Document the retry budget");
+  const server = await launchDiffdeck(repo, ["main...feature"]);
+  try {
+    await page.goto(`${server.baseURL}/`);
+    await expect(page.locator('[data-file-path="retry.ts"]')).toBeVisible();
+    const sidebar = page.getByRole("complementary", { name: "Changed files and review controls" });
+    await expect(sidebar.getByText("· 2 commits")).toBeVisible();
+
+    // Arrow keys walk all three tabs, so the messages are reachable by keyboard.
+    await sidebar.getByRole("tab", { name: /^Files/ }).focus();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    const commitsTab = sidebar.getByRole("tab", { name: "Commits 2" });
+    await expect(commitsTab).toBeFocused();
+    await expect(commitsTab).toHaveAttribute("aria-selected", "true");
+
+    const commits = sidebar
+      .getByRole("list", { name: "Commits in this diff" })
+      .getByRole("listitem");
+    await expect(commits).toHaveCount(2);
+    await expect(commits.nth(0)).toContainText("Cap retries at three");
+    await expect(commits.nth(0)).toContainText("Unbounded retries hid outages.");
+    await expect(commits.nth(0)).toContainText("DiffDeck E2E");
+    await expect(commits.nth(1)).toContainText("Document the retry budget");
+  } finally {
+    await page.goto("about:blank");
+    await server.stop();
+    fixture.cleanup();
+  }
+});
