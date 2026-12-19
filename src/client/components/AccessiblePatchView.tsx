@@ -10,7 +10,11 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { buildAccessiblePatchRows, type AccessiblePatchRow } from "../lib/accessiblePatch.js";
-import { buildCommentContext, type CommentExportRecord } from "../lib/commentExport.js";
+import {
+  buildCommentContext,
+  type CommentExportRecord,
+  type NoteIntent,
+} from "../lib/commentExport.js";
 import { copyTextToClipboard } from "../lib/clipboard.js";
 import { buildDiffDeepLink, hasCapabilityToken, readDiffLocation } from "../lib/deepLink.js";
 import { cn } from "../lib/cn.js";
@@ -19,10 +23,13 @@ import type { DiffFileSummary } from "../../server/protocol.js";
 import { isSubmitShortcut, shouldIgnoreShortcutEvent } from "../lib/keyboard.js";
 import { newLineCommentId } from "./diff/commentAnnotationModel.js";
 import { ComposerHint } from "./diff/ComposerHint.js";
+import { NoteIntentBadge, NoteIntentPicker } from "./diff/NoteIntent.js";
 import { Button } from "./ui/button.js";
 import { Textarea } from "./ui/textarea.js";
 
 const MAX_ACCESSIBLE_ROWS = 2_000;
+
+type Composer = { body: string; intent?: NoteIntent; key: string };
 
 type AccessiblePatchViewProps = {
   comments: readonly CommentExportRecord[];
@@ -69,7 +76,7 @@ function AccessiblePatchViewContent({
   const [currentChange, setCurrentChange] = useState(() =>
     findInitialChange(changedRows, file.path),
   );
-  const [composer, setComposer] = useState<{ body: string; key: string } | null>(null);
+  const [composer, setComposer] = useState<Composer | null>(null);
   const mainRef = useRef<HTMLElement | null>(null);
   const rowRefs = useRef(new Map<string, HTMLLIElement>());
 
@@ -164,6 +171,7 @@ function AccessiblePatchViewContent({
       }),
       filePath: file.path,
       id: newLineCommentId(row.side, lineNumber),
+      intent: composer.intent,
       lineNumber,
       scope: "line",
       side: row.side,
@@ -286,9 +294,9 @@ function AccessiblePatchRows({
 }: {
   allRowCount: number;
   comments: readonly CommentExportRecord[];
-  composer: { body: string; key: string } | null;
+  composer: Composer | null;
   filePath: string;
-  onComposerChange: (composer: { body: string; key: string } | null) => void;
+  onComposerChange: (composer: Composer | null) => void;
   onCopyLineLink: (row: Extract<AccessiblePatchRow, { side: string }>) => Promise<void>;
   onSaveComment: (row: Extract<AccessiblePatchRow, { side: string }>) => void;
   rowRefs: React.RefObject<Map<string, HTMLLIElement>>;
@@ -405,8 +413,9 @@ function AccessiblePatchRows({
                       <p className="whitespace-pre-wrap text-[11px] leading-4 text-foreground">
                         {comment.body}
                       </p>
-                      <p className="mt-0.5 text-[10px] capitalize text-muted-foreground">
-                        {comment.status ?? "open"} note
+                      <p className="mt-0.5 flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                        <span className="capitalize">{comment.status ?? "open"} note</span>
+                        <NoteIntentBadge intent={comment.intent} />
                       </p>
                     </article>
                   ))}
@@ -421,7 +430,7 @@ function AccessiblePatchRows({
                       autoFocus
                       className="mt-1 min-h-20 resize-y text-xs"
                       onChange={(event) =>
-                        onComposerChange({ body: event.target.value, key: row.key })
+                        onComposerChange({ ...composer, body: event.target.value })
                       }
                       onKeyDown={(event) => {
                         if (isSubmitShortcut(event.nativeEvent)) {
@@ -437,7 +446,11 @@ function AccessiblePatchRows({
                       value={composer.body}
                     />
                   </label>
-                  <div className="mt-1.5 flex items-center gap-1">
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                    <NoteIntentPicker
+                      intent={composer.intent}
+                      onChange={(intent) => onComposerChange({ ...composer, intent })}
+                    />
                     <Button
                       disabled={composer.body.trim().length === 0}
                       onClick={() => onSaveComment(row)}

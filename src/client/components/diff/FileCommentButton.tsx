@@ -2,9 +2,12 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import { createPortal } from "react-dom";
 import { MessageSquarePlus, X } from "lucide-react";
 import { toast } from "sonner";
+import type { NoteDraft } from "../../lib/reviewSession.js";
+import type { NoteIntent } from "../../lib/commentExport.js";
 import { focusTextEnd, isSubmitShortcut } from "../../lib/keyboard.js";
 import { Button } from "../ui/button.js";
 import { ComposerHint } from "./ComposerHint.js";
+import { NoteIntentPicker } from "./NoteIntent.js";
 import {
   Dialog,
   DialogContent,
@@ -21,12 +24,13 @@ export function FileCommentButton({
   onSubmit,
   path,
 }: {
-  draft: string;
-  onDraftChange: (body: string) => void;
-  onSubmit: (body: string) => void;
+  draft: NoteDraft | undefined;
+  onDraftChange: (draft: NoteDraft) => void;
+  onSubmit: (body: string, intent: NoteIntent | undefined) => void;
   path: string;
 }) {
   const [open, setOpen] = useState(false);
+  const { body: text = "", intent } = draft ?? {};
   const [style, setStyle] = useState<CSSProperties>({});
   const descriptionId = useId();
   const titleId = useId();
@@ -90,9 +94,9 @@ export function FileCommentButton({
   }, [open]);
 
   const submit = () => {
-    const body = draft.trim();
+    const body = text.trim();
     if (body.length === 0) return;
-    onSubmit(body);
+    onSubmit(body, intent);
     setOpen(false);
     triggerRef.current?.focus();
     toast.success("Added file-level note");
@@ -147,7 +151,7 @@ export function FileCommentButton({
                 <Textarea
                   aria-label={`File-level note for ${path}`}
                   className="mt-3 min-h-24 resize-y"
-                  onChange={(event) => onDraftChange(event.target.value)}
+                  onChange={(event) => onDraftChange({ body: event.target.value, intent })}
                   onKeyDown={(event) => {
                     if (isSubmitShortcut(event.nativeEvent)) {
                       event.preventDefault();
@@ -155,8 +159,14 @@ export function FileCommentButton({
                     }
                   }}
                   placeholder="What should change in this file?"
-                  value={draft}
+                  value={text}
                 />
+                <div className="mt-2">
+                  <NoteIntentPicker
+                    intent={intent}
+                    onChange={(next) => onDraftChange({ body: text, intent: next })}
+                  />
+                </div>
                 <DialogFooter className="mt-3 flex-row items-center justify-end gap-2">
                   <ComposerHint action="add" />
                   <Button
@@ -169,7 +179,7 @@ export function FileCommentButton({
                   >
                     Keep draft
                   </Button>
-                  <Button disabled={draft.trim().length === 0} onClick={submit} size="sm">
+                  <Button disabled={text.trim().length === 0} onClick={submit} size="sm">
                     Add note
                   </Button>
                 </DialogFooter>

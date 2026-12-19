@@ -12,6 +12,8 @@ import {
 import { toast } from "sonner";
 import { api } from "../../lib/api.js";
 import { copyTextToClipboard } from "../../lib/clipboard.js";
+import type { NoteDraft } from "../../lib/reviewSession.js";
+import type { NoteIntent } from "../../lib/commentExport.js";
 import { buildDiffDeepLink, hasCapabilityToken, readDiffLocation } from "../../lib/deepLink.js";
 import type { SessionPayload, WriteAction } from "../../../server/protocol.js";
 import { ConfirmationDialog } from "../ui/confirmation-dialog.js";
@@ -37,10 +39,10 @@ export function FileActions({
   structuralActive,
 }: {
   capabilities?: SessionPayload["capabilities"];
-  fileCommentDraft: string;
+  fileCommentDraft: NoteDraft | undefined;
   hunkCount: number;
-  onFileCommentDraftChange: (body: string) => void;
-  onFileCommentSubmit: (body: string) => void;
+  onFileCommentDraftChange: (draft: NoteDraft) => void;
+  onFileCommentSubmit: (body: string, intent: NoteIntent | undefined) => void;
   onReload: () => void;
   onStructuralChange: (output: string | null) => void;
   path: string;
@@ -137,6 +139,7 @@ export function FileActions({
   return (
     <div className="flex items-center gap-0.5 font-sans" data-diffdeck-shortcuts-disabled>
       <FileCommentButton
+        key={path}
         draft={fileCommentDraft}
         onDraftChange={onFileCommentDraftChange}
         onSubmit={onFileCommentSubmit}

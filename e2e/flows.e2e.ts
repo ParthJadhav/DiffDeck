@@ -311,6 +311,81 @@ test("a note label survives edit, cancel, reload, Notes and both handoff formats
   ]);
 });
 
+test("labels work in the linear view, on file notes, and in Notes edit", async ({
+  diagnostics,
+  page,
+}) => {
+  void diagnostics;
+  await page.goto("/?file=src%2Fapp.ts");
+  await page.getByRole("button", { name: "Open accessible linear patch view" }).click();
+  const patch = page.getByRole("main", { name: /Accessible patch for/ });
+  const pressed = (scope: import("@playwright/test").Locator, name: string) =>
+    expect(scope.getByRole("group", { name: "Note label" }).getByRole("button", { name }));
+  await patch
+    .getByRole("button", { name: /^Comment/ })
+    .first()
+    .click();
+  await page.getByPlaceholder("What should change?").fill("Linear blocker");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Blocking" })).toBeFocused();
+  await page.keyboard.press("Space");
+  await pressed(patch, "Blocking").toHaveAttribute("aria-pressed", "true");
+  await patch.getByRole("button", { name: "Add note" }).click();
+  await expect(patch.locator('aside [data-intent="blocking"]')).toHaveText("Blocking");
+  await patch.getByRole("button", { name: /^Comment \(1\)/ }).click();
+  await pressed(patch, "Blocking").toHaveAttribute("aria-pressed", "false");
+  await patch.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("button", { name: "Rich diff", exact: true }).click();
+
+  const file = page.locator('[data-file-path="src/app.ts"]');
+  await expect(file.locator('[data-variant="saved"] [data-intent="blocking"]')).toBeVisible();
+  const fileNote = page.getByRole("dialog", { name: "File-level note" });
+  await file.getByRole("button", { name: "Add file-level note to src/app.ts" }).click();
+  await fileNote.getByRole("textbox").fill("File FYI");
+  await fileNote.getByRole("button", { name: "FYI" }).click();
+  await fileNote.getByRole("button", { name: "Keep draft" }).click();
+  await page.reload();
+  await file.getByRole("button", { name: "Add file-level note to src/app.ts" }).click();
+  await expect(fileNote.getByRole("textbox")).toHaveValue("File FYI");
+  await pressed(fileNote, "FYI").toHaveAttribute("aria-pressed", "true");
+  await fileNote.getByRole("button", { name: "Add note" }).click();
+  await file.getByRole("button", { name: "Add file-level note to src/app.ts" }).click();
+  await pressed(fileNote, "FYI").toHaveAttribute("aria-pressed", "false");
+  await fileNote.getByRole("button", { name: "Close file-level note" }).click();
+
+  await page.getByRole("tab", { name: /^Notes/ }).click();
+  const fileCard = page.locator("[data-note-id]").filter({ hasText: "File FYI" });
+  const lineCard = page.locator("[data-note-id]").filter({ hasText: "Linear blocker" });
+  await expect(fileCard.locator('[data-intent="fyi"]')).toHaveText("FYI");
+  await fileCard.getByRole("button", { name: "Edit note in src/app.ts" }).click();
+  await pressed(fileCard, "FYI").toHaveAttribute("aria-pressed", "true");
+  await fileCard.getByRole("button", { name: "Nit" }).click();
+  await fileCard.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(fileCard.locator('[data-intent="fyi"]')).toBeVisible();
+  await fileCard.getByRole("button", { name: "Edit note in src/app.ts" }).click();
+  await fileCard.getByRole("button", { name: "FYI" }).click();
+  await fileCard.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(fileCard.locator("[data-intent]")).toHaveCount(0);
+  await file.getByRole("button", { name: "Edit comment" }).click();
+  await file
+    .getByRole("group", { name: "Note label" })
+    .getByRole("button", { name: "FYI" })
+    .click();
+  await lineCard.getByRole("button", { name: "Edit note in src/app.ts" }).click();
+  await lineCard.getByRole("button", { name: "Nit" }).click();
+  await lineCard.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(lineCard.locator('[data-intent="nit"]')).toBeVisible();
+  await pressed(file, "FYI").toHaveAttribute("aria-pressed", "true");
+  await file.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(file.locator('[data-variant="saved"] [data-intent="nit"]')).toBeVisible();
+
+  await page.getByText("Preview exact packet", { exact: true }).click();
+  const markdown = page.getByLabel("Exact markdown review packet");
+  await expect(markdown).toContainText(/src\/app\.ts:\d+ \((old|new) file\) \[nit, optional\]/);
+  await expect(markdown).toContainText("src/app.ts (file-level note)\n");
+  await expect(markdown).not.toContainText("FYI, no change needed");
+});
+
 test("a review summary hands off alone, survives reload, clears, and joins notes", async ({
   context,
   diagnostics,

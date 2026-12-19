@@ -36,7 +36,7 @@ describe("ReviewSession", () => {
     const state = createReviewSession(first, ["src/b.ts"]);
     state.viewedPaths = ["src/a.ts"];
     state.filters.path = "src";
-    state.fileCommentDrafts["src/a.ts"] = "file-level draft";
+    state.fileCommentDrafts["src/a.ts"] = { body: "file-level draft", intent: "blocking" };
     state.fileOrder = "size";
     state.fileViewMode = "list";
     state.reviewMode = "focus";
@@ -170,7 +170,7 @@ describe("ReviewSession", () => {
       annotationsByFile: { "src/a.ts": [{ lineNumber: 3, side: "deletions" }] },
       collapsedPaths: ["src/a.ts"],
       commentExports: [comment("src/a.ts")],
-      fileCommentDrafts: { "src/a.ts": "draft" },
+      fileCommentDrafts: { "src/a.ts": { body: "draft" } },
       fileIdentities: {},
       filters: { binary: true, extensions: ["ts"], path: "", statuses: [] },
       selectedPath: "src/a.ts",
@@ -304,7 +304,7 @@ describe("ReviewSession", () => {
       },
     ];
     state.commentExports = [comment("src/a.ts")];
-    state.fileCommentDrafts["src/a.ts"] = "Remember the module boundary";
+    state.fileCommentDrafts["src/a.ts"] = { body: "Remember the module boundary", intent: "nit" };
     const next = reconcileReviewSession(state, {
       ...first,
       snapshotId: "snapshot-rename",
@@ -317,7 +317,7 @@ describe("ReviewSession", () => {
       status: "stale",
     });
     expect(next.fileCommentDrafts).toEqual({
-      "src/renamed.ts": "Remember the module boundary",
+      "src/renamed.ts": { body: "Remember the module boundary", intent: "nit" },
     });
   });
 

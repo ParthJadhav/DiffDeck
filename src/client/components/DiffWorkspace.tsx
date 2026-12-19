@@ -60,7 +60,7 @@ import { DependencyDiff } from "./diff/DependencyDiff.js";
 import { FileActions } from "./diff/FileActions.js";
 import { installHunkExpansionFallback } from "./diff/hunkExpansionFallback.js";
 import { MultiFileScroller } from "./diff/MultiFileScroller.js";
-import type { ReviewSurface } from "../lib/reviewSession.js";
+import type { NoteDraft, ReviewSurface } from "../lib/reviewSession.js";
 
 const AccessiblePatchView = lazy(async () => {
   const module = await import("./AccessiblePatchView.js");
@@ -77,7 +77,7 @@ export interface DiffWorkspaceProps {
   diffStyle: DiffLayout;
   disableBackground: boolean;
   expandUnchanged: boolean;
-  fileCommentDrafts: Readonly<Record<string, string>>;
+  fileCommentDrafts: Readonly<Record<string, NoteDraft>>;
   files: DiffFileSummary[];
   fileDiffs: Record<string, FileDiffMetadata>;
   fileDiffErrors: Record<string, string>;
@@ -88,7 +88,7 @@ export interface DiffWorkspaceProps {
   onCollapsedFileChange: (path: string, value: boolean) => void;
   onCommentDeleted: (id: string) => void;
   onCommentSaved: (comment: CommentExportRecord) => void;
-  onFileCommentDraftChange: (path: string, body: string) => void;
+  onFileCommentDraftChange: (path: string, draft: NoteDraft) => void;
   onRequestFileDiff: (path: string) => void;
   onRetryFileDiff: (path: string) => void;
   onReviewSurfaceChange: (surface: ReviewSurface) => void;
@@ -275,7 +275,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
               file={file}
               fileDiff={fileDiffs[file.path] ?? null}
               fileDiffError={fileDiffErrors[file.path] ?? null}
-              fileCommentDraft={fileCommentDrafts[file.path] ?? ""}
+              fileCommentDraft={fileCommentDrafts[file.path]}
               onAnnotationsChange={onAnnotationsChange}
               onCollapsedChange={onCollapsedFileChange}
               onCommentDeleted={onCommentDeleted}
@@ -352,7 +352,7 @@ type FileDiffSectionProps = {
   commentAnnotations: CommentAnnotation[];
   diffOptions: Parameters<typeof FileDiff>[0]["options"];
   file: DiffFileSummary;
-  fileCommentDraft: string;
+  fileCommentDraft: NoteDraft | undefined;
   fileDiff: FileDiffMetadata | null;
   fileDiffError: string | null;
   onAnnotationsChange: (
@@ -362,7 +362,7 @@ type FileDiffSectionProps = {
   onCollapsedChange: (path: string, value: boolean) => void;
   onCommentDeleted: (id: string) => void;
   onCommentSaved: (comment: CommentExportRecord) => void;
-  onFileCommentDraftChange: (path: string, body: string) => void;
+  onFileCommentDraftChange: (path: string, draft: NoteDraft) => void;
   onRetryFileDiff: (path: string) => void;
   onSessionReload: () => void;
   onSelectedLinesChange: (path: string, range: SelectedLineRange | null) => void;
@@ -427,17 +427,18 @@ function useFileDiffSectionModel({
   const [structuralOutput, setStructuralOutput] = useState<string | null>(null);
 
   const handleFileCommentSubmit = useCallback(
-    (body: string) => {
+    (body: string, intent: NoteIntent | undefined) => {
       onCommentSaved({
         body,
         contextLines: [],
         filePath: file.path,
         id: `file-${crypto.randomUUID()}`,
+        intent,
         lineNumber: 0,
         scope: "file",
         side: "additions",
       });
-      onFileCommentDraftChange(file.path, "");
+      onFileCommentDraftChange(file.path, { body: "" });
     },
     [file.path, onCommentSaved, onFileCommentDraftChange],
   );
@@ -450,7 +451,7 @@ function useFileDiffSectionModel({
         capabilities={capabilities}
         fileCommentDraft={fileCommentDraft}
         hunkCount={fileDiff?.hunks.length ?? 0}
-        onFileCommentDraftChange={(body) => onFileCommentDraftChange(file.path, body)}
+        onFileCommentDraftChange={(draft) => onFileCommentDraftChange(file.path, draft)}
         onFileCommentSubmit={handleFileCommentSubmit}
         onReload={onSessionReload}
         onStructuralChange={setStructuralOutput}
