@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { processPatch } from "@pierre/diffs";
 import { expect, openLineComposer, test } from "./test.js";
 
@@ -244,6 +245,70 @@ test("comment lifecycle: edit, persist, delete, packet actions, clear all", asyn
   await page.getByRole("button", { name: "Clear 1 note" }).click();
   await page.getByRole("button", { name: "Confirm clear 1 note" }).click();
   await expect(page.getByRole("button", { name: /^Copy \d+ note/ })).toBeHidden();
+});
+
+test("a note label survives edit, cancel, reload, Notes and both handoff formats", async ({
+  context,
+  diagnostics,
+  page,
+}) => {
+  void diagnostics;
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], {
+    origin: "http://127.0.0.1:4187",
+  });
+  await page.goto("/?file=src%2Fapp.ts");
+  const file = page.locator('[data-file-path="src/app.ts"]');
+  const labels = file.getByRole("group", { name: "Note label" });
+  const composer = await openLineComposer(file);
+  await composer.fill("Null input crashes here");
+  await labels.getByRole("button", { name: "Nit" }).click();
+  await labels.getByRole("button", { name: "Nit" }).click();
+  await expect(labels.getByRole("button", { name: "Nit" })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  await labels.getByRole("button", { name: "Blocking" }).click();
+  await expect(labels.getByRole("button", { name: "Blocking" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await file.getByRole("button", { name: "Comment", exact: true }).click();
+  const saved = file.locator('[data-variant="saved"]');
+  await expect(saved.locator('[data-intent="blocking"]')).toHaveText("Blocking");
+
+  await file.getByRole("button", { name: "Edit comment" }).click();
+  await labels.getByRole("button", { name: "FYI" }).click();
+  await file.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(saved.locator('[data-intent="blocking"]')).toBeVisible();
+
+  await file.getByRole("button", { name: "Edit comment" }).click();
+  await expect(labels.getByRole("button", { name: "Blocking" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await labels.getByRole("button", { name: "Nit" }).click();
+  await file.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(saved.locator('[data-intent="nit"]')).toHaveText("Nit");
+
+  await page.reload();
+  await expect(
+    page.locator('[data-file-path="src/app.ts"] [data-variant="saved"] [data-intent="nit"]'),
+  ).toBeVisible();
+  await page.getByRole("tab", { name: /^Notes/ }).click();
+  await expect(page.locator('[data-note-id] [data-intent="nit"]')).toHaveText("Nit");
+
+  await page.getByRole("button", { name: "Copy 1 note for agent" }).click();
+  const clipboard = await page.evaluate(() => navigator.clipboard.readText());
+  expect(clipboard).toMatch(/^1\. src\/app\.ts:\d+ \(new file\) \[nit, optional\]$/m);
+
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download review packet as JSON" }).click();
+  const downloadPath = await (await downloadPromise).path();
+  const packet = JSON.parse(await readFile(downloadPath, "utf8"));
+  expect(packet.version).toBe(2);
+  expect(packet.comments).toEqual([
+    expect.objectContaining({ body: "Null input crashes here", intent: "nit" }),
+  ]);
 });
 
 test("a review summary hands off alone, survives reload, clears, and joins notes", async ({

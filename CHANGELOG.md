@@ -11,6 +11,10 @@ All notable changes to DiffDeck. Versions follow [Semantic Versioning](https://s
 - **Review summary in Notes.** An optional overall note joins every handoff, even with no other
   notes. Packets stay version 2 and gain `summary` only when one is written; a summary from an
   earlier snapshot is held back until you keep it.
+- **Note labels.** A line note can be marked Blocking, Nit, or FYI from its composer; the label
+  shows on the note and in Notes, survives edits and reloads, and reaches the agent as
+  `[blocking]`, `[nit, optional]` or `[FYI, no change needed]` in Markdown and `intent` in JSON.
+  Unlabelled and earlier notes are unchanged.
 
 ## [0.9.0] — 2026-11-08
 

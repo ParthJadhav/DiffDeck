@@ -57,6 +57,41 @@ describe("ReviewPacket", () => {
     });
   });
 
+  test("labels blocking, nit and FYI notes and leaves unlabelled notes unchanged", () => {
+    const labelled = createReviewPacket({
+      comments: [
+        { ...packet.comments[0]!, id: "b", intent: "blocking" },
+        { ...packet.comments[1]!, id: "n", intent: "nit" },
+        { ...packet.comments[0]!, id: "f", intent: "fyi" },
+        { ...packet.comments[0]!, id: "x", intent: "urgent" as never },
+      ],
+      diffArgs: [],
+      repoRoot: "/repo",
+      snapshotId: "abc",
+      totalFiles: 2,
+      viewedFiles: 0,
+    });
+    const markdown = formatReviewPacketMarkdown(labelled);
+    expect(markdown).toContain("1. src/a.ts:3 (new file) [blocking]\n");
+    expect(markdown).toContain("2. src/b.ts (file-level note) [nit, optional]\n");
+    expect(markdown).toContain("3. src/a.ts:3 (new file) [FYI, no change needed]\n");
+    expect(markdown).toContain("4. src/a.ts:3 (new file)\n");
+
+    const json = JSON.parse(formatReviewPacketJson(labelled));
+    expect(json.version).toBe(2);
+    expect(json.comments.map((item: { intent?: string }) => item.intent)).toEqual([
+      "blocking",
+      "nit",
+      "fyi",
+      undefined,
+    ]);
+    expect("intent" in json.comments[3]).toBe(false);
+    for (const item of JSON.parse(formatReviewPacketJson(packet)).comments) {
+      expect("intent" in item).toBe(false);
+    }
+    expect(formatReviewPacketMarkdown(packet)).not.toMatch(/\[(blocking|nit|FYI)/);
+  });
+
   test("carries a trimmed summary ahead of the notes and omits a blank one", () => {
     const base = {
       comments: [],
