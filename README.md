@@ -115,7 +115,9 @@ line changes.
 
 Each file header can create a file-level note, copy its repository-relative path or exact link, and
 open the configured editor at the selected line. The Notes tab consolidates file and line notes
-for edit, delete, reopen, and source jumps. After the diff changes, a review summary is left out
+for edit, delete, reopen, and source jumps. A line note can optionally be labelled Blocking, Nit,
+or FYI so the agent knows which notes must be fixed; the label travels with the note into the
+packet. After the diff changes, a review summary is left out
 of the packet until you keep or edit it. Before handoff, expand Preview exact packet to
 inspect the exact Markdown or versioned JSON that will be copied, downloaded, or sent to the launch
 terminal.

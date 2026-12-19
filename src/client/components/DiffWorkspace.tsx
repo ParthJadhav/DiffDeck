@@ -37,7 +37,11 @@ import {
 import { emitAppEvent, onAppEvent, type LineLocation } from "../lib/appEvents.js";
 import { readDiffLocation } from "../lib/deepLink.js";
 import { getHunkTargets } from "../lib/hunkNavigation.js";
-import { buildCommentContext, type CommentExportRecord } from "../lib/commentExport.js";
+import {
+  buildCommentContext,
+  type CommentExportRecord,
+  type NoteIntent,
+} from "../lib/commentExport.js";
 import { imageMimeType, type DiffFileSummary, type SessionPayload } from "../../server/protocol.js";
 import { isDependencyPath } from "../lib/fileFilters.js";
 import { Card, CardContent, CardDescription, CardHeader } from "./ui/card.js";
@@ -590,8 +594,10 @@ function useFileDiffSectionModel({
         if (previousBody !== undefined) {
           return patchAnnotationMeta(current, id, {
             body: previousBody,
+            intent: target?.metadata.previousIntent,
             kind: "comment",
             previousBody: undefined,
+            previousIntent: undefined,
           });
         }
         return current.filter((annotation) => annotation.metadata.id !== id);
@@ -616,6 +622,7 @@ function useFileDiffSectionModel({
         return patchAnnotationMeta(current, id, {
           kind: "comment-form",
           previousBody: target.metadata.body,
+          previousIntent: target.metadata.intent,
         });
       });
     },
@@ -633,6 +640,13 @@ function useFileDiffSectionModel({
         });
         return changed ? next : current;
       });
+    },
+    [filePath, onAnnotationsChange],
+  );
+
+  const handleCommentIntentChange = useCallback(
+    (id: string, intent: NoteIntent | undefined) => {
+      onAnnotationsChange(filePath, (current) => patchAnnotationMeta(current, id, { intent }));
     },
     [filePath, onAnnotationsChange],
   );
@@ -655,6 +669,7 @@ function useFileDiffSectionModel({
         }),
         filePath,
         id,
+        intent: submittedAnnotation.metadata.intent,
         lineNumber: submittedAnnotation.lineNumber,
         scope: "line",
         side: submittedAnnotation.side,
@@ -700,6 +715,7 @@ function useFileDiffSectionModel({
         onCancel={handleCommentCancel}
         onDelete={onCommentDeleted}
         onEdit={handleCommentEdit}
+        onIntentChange={handleCommentIntentChange}
         onSubmit={handleCommentSubmit}
       />
     ),
@@ -707,6 +723,7 @@ function useFileDiffSectionModel({
       handleCommentBodyChange,
       handleCommentCancel,
       handleCommentEdit,
+      handleCommentIntentChange,
       handleCommentSubmit,
       onCommentDeleted,
     ],

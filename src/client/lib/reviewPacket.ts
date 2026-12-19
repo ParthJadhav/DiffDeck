@@ -1,4 +1,4 @@
-import { formatCommentExport, type CommentExportRecord } from "./commentExport.js";
+import { formatCommentExport, parseNoteIntent, type CommentExportRecord } from "./commentExport.js";
 
 export const REVIEW_PACKET_VERSION = 2;
 
@@ -38,16 +38,21 @@ export function createReviewPacket(input: ReviewPacketInput): ReviewPacket {
     },
     progress: { totalFiles: input.totalFiles, viewedFiles: input.viewedFiles },
     ...(summary.length > 0 ? { summary } : {}),
-    comments: input.comments.map((comment) => ({
-      ...comment,
-      body: comment.body.trim(),
-      contextLines: comment.contextLines.map((line) => ({
-        ...line,
-        content: normalizeLine(line.content),
-      })),
-      status: comment.status ?? "open",
-      scope: comment.scope ?? "line",
-    })),
+    comments: input.comments.map(({ intent: rawIntent, ...comment }) => {
+      const intent = parseNoteIntent(rawIntent);
+      return {
+        ...comment,
+        // Only labelled notes carry `intent`, so unlabelled packets are unchanged.
+        ...(intent ? { intent } : {}),
+        body: comment.body.trim(),
+        contextLines: comment.contextLines.map((line) => ({
+          ...line,
+          content: normalizeLine(line.content),
+        })),
+        status: comment.status ?? "open",
+        scope: comment.scope ?? "line",
+      };
+    }),
   };
 }
 

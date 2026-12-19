@@ -217,6 +217,55 @@ describe("ReviewSession", () => {
     expect(deleted.annotationsByFile).toEqual({});
   });
 
+  test("keeps a note's label through save, edit and reload; legacy notes stay unlabelled", () => {
+    const state = createReviewSession(first);
+    state.annotationsByFile["src/a.ts"] = [
+      {
+        side: "additions",
+        lineNumber: 1,
+        metadata: { id: "src/a.ts", body: "draft", kind: "comment-form", previousBody: "old" },
+      },
+    ];
+    const saved = saveReviewComment(state, {
+      ...comment("src/a.ts"),
+      intent: "blocking",
+      scope: "line",
+    });
+    const metadata = saved.annotationsByFile["src/a.ts"]?.[0]?.metadata;
+    expect(metadata).toMatchObject({ intent: "blocking", kind: "comment" });
+    expect(metadata?.previousIntent).toBeUndefined();
+
+    const relabelled = updateReviewComment(saved, { ...saved.commentExports[0]!, intent: "nit" });
+    expect(relabelled.annotationsByFile["src/a.ts"]?.[0]?.metadata.intent).toBe("nit");
+    const reloaded = parseReviewSession(serializeReviewSession(relabelled), first);
+    expect(reloaded.commentExports[0]?.intent).toBe("nit");
+    expect(reloaded.annotationsByFile["src/a.ts"]?.[0]?.metadata.intent).toBe("nit");
+
+    const unlabelled = updateReviewComment(saved, {
+      ...saved.commentExports[0]!,
+      intent: undefined,
+    });
+    expect(unlabelled.annotationsByFile["src/a.ts"]?.[0]?.metadata.intent).toBeUndefined();
+
+    const legacy = JSON.stringify({
+      ...state,
+      annotationsByFile: {
+        "src/a.ts": [
+          {
+            side: "additions",
+            lineNumber: 1,
+            metadata: { id: "x", body: "old", intent: "urgent", kind: "comment" },
+          },
+        ],
+      },
+      commentExports: [comment("src/a.ts"), { ...comment("src/b.ts"), intent: "urgent" }],
+      version: 4,
+    });
+    const parsed = parseReviewSession(legacy, first);
+    expect(parsed.commentExports.map((item) => "intent" in item)).toEqual([false, false]);
+    expect(parsed.annotationsByFile["src/a.ts"]?.[0]?.metadata.intent).toBeUndefined();
+  });
+
   test("retains unchanged progress and invalidates only changed files", () => {
     const state = createReviewSession(first);
     state.viewedPaths = ["src/a.ts", "src/b.ts"];

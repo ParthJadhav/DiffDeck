@@ -1,6 +1,6 @@
 import type { AnnotationSide } from "@pierre/diffs";
 import type { FileDiffMetadata } from "@pierre/diffs";
-import type { CommentExportRecord } from "./commentExport.js";
+import { parseNoteIntent, type CommentExportRecord, type NoteIntent } from "./commentExport.js";
 import { emptyReviewFilters, sanitizeReviewFilters, type ReviewFilters } from "./fileFilters.js";
 import { sanitizeStringArray, sortedStrings } from "./strings.js";
 
@@ -16,8 +16,11 @@ export type ReviewSurface = "rich" | "accessible";
 export interface ReviewAnnotationMetadata {
   body: string;
   id: string;
+  intent?: NoteIntent;
   kind: ReviewCommentKind;
   previousBody?: string;
+  /** The saved label while an edit is open, restored on cancel. */
+  previousIntent?: NoteIntent;
 }
 
 export interface ReviewAnnotation {
@@ -275,13 +278,23 @@ export function saveReviewComment(
   const annotationsByFile =
     comment.scope === "line"
       ? updateReviewAnnotations(state.annotationsByFile, comment.filePath, (current) => {
-          const metadata = { body: comment.body, id: comment.id, kind: "comment" as const };
+          const metadata = {
+            body: comment.body,
+            id: comment.id,
+            intent: comment.intent,
+            kind: "comment" as const,
+          };
           return current.some((annotation) => annotation.metadata.id === comment.id)
             ? current.map((annotation) =>
                 annotation.metadata.id === comment.id
                   ? {
                       ...annotation,
-                      metadata: { ...annotation.metadata, ...metadata, previousBody: undefined },
+                      metadata: {
+                        ...annotation.metadata,
+                        ...metadata,
+                        previousBody: undefined,
+                        previousIntent: undefined,
+                      },
                     }
                   : annotation,
               )
@@ -295,7 +308,7 @@ export function saveReviewComment(
   };
 }
 
-/** Edits a saved note's body or status without touching an open composer. */
+/** Edits a saved note's body, label or status without touching an open composer. */
 export function updateReviewComment(
   state: ReviewSessionState,
   comment: CommentExportRecord,
@@ -308,7 +321,10 @@ export function updateReviewComment(
       (current) =>
         current.map((annotation) =>
           annotation.metadata.id === comment.id
-            ? { ...annotation, metadata: { ...annotation.metadata, body: comment.body } }
+            ? {
+                ...annotation,
+                metadata: { ...annotation.metadata, body: comment.body, intent: comment.intent },
+              }
             : annotation,
         ),
     ),
@@ -476,7 +492,14 @@ function sanitizeAnnotations(value: unknown): Record<string, ReviewAnnotation[]>
   const result: Record<string, ReviewAnnotation[]> = {};
   for (const [path, annotations] of Object.entries(value)) {
     if (!Array.isArray(annotations)) continue;
-    const valid = annotations.filter(isReviewAnnotation);
+    const valid = annotations.filter(isReviewAnnotation).map((annotation) => ({
+      ...annotation,
+      metadata: {
+        ...annotation.metadata,
+        intent: parseNoteIntent(annotation.metadata.intent),
+        previousIntent: parseNoteIntent(annotation.metadata.previousIntent),
+      },
+    }));
     if (valid.length > 0) result[path] = valid;
   }
   return result;
@@ -498,16 +521,22 @@ function isReviewAnnotation(value: unknown): value is ReviewAnnotation {
 
 function sanitizeCommentExports(value: unknown): CommentExportRecord[] {
   if (!Array.isArray(value)) return [];
-  return value.filter((item): item is CommentExportRecord => {
-    if (item == null || typeof item !== "object") return false;
-    const candidate = item as Partial<CommentExportRecord>;
-    return (
-      typeof candidate.id === "string" &&
-      typeof candidate.body === "string" &&
-      typeof candidate.filePath === "string" &&
-      typeof candidate.lineNumber === "number" &&
-      (candidate.side === "additions" || candidate.side === "deletions") &&
-      Array.isArray(candidate.contextLines)
-    );
-  });
+  return value
+    .filter((item): item is CommentExportRecord => {
+      if (item == null || typeof item !== "object") return false;
+      const candidate = item as Partial<CommentExportRecord>;
+      return (
+        typeof candidate.id === "string" &&
+        typeof candidate.body === "string" &&
+        typeof candidate.filePath === "string" &&
+        typeof candidate.lineNumber === "number" &&
+        (candidate.side === "additions" || candidate.side === "deletions") &&
+        Array.isArray(candidate.contextLines)
+      );
+    })
+    .map(({ intent: rawIntent, ...comment }) => {
+      // Notes saved before labels existed, or with an unknown label, stay unlabelled.
+      const intent = parseNoteIntent(rawIntent);
+      return intent ? { ...comment, intent } : comment;
+    });
 }

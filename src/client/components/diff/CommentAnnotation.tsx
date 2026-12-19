@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import type { NoteIntent } from "../../lib/commentExport.js";
 import { focusTextEnd, isSubmitShortcut } from "../../lib/keyboard.js";
 import { Badge } from "../ui/badge.js";
 import { Button } from "../ui/button.js";
@@ -6,6 +7,7 @@ import { Card, CardContent, CardFooter, CardHeader } from "../ui/card.js";
 import { Textarea } from "../ui/textarea.js";
 import type { CommentAnnotation } from "./commentAnnotationModel.js";
 import { ComposerHint } from "./ComposerHint.js";
+import { NoteIntentBadge, NoteIntentPicker } from "./NoteIntent.js";
 
 export const CommentAnnotationView = memo(function CommentAnnotationView({
   annotation,
@@ -13,6 +15,7 @@ export const CommentAnnotationView = memo(function CommentAnnotationView({
   onCancel,
   onDelete,
   onEdit,
+  onIntentChange,
   onSubmit,
 }: {
   annotation: CommentAnnotation;
@@ -20,11 +23,12 @@ export const CommentAnnotationView = memo(function CommentAnnotationView({
   onCancel: (id: string) => void;
   onDelete: (id: string) => void;
   onEdit: (id: string) => void;
+  onIntentChange: (id: string, intent: NoteIntent | undefined) => void;
   onSubmit: (id: string, body: string) => void;
 }) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
-  const { body, id, kind, previousBody } = annotation.metadata;
+  const { body, id, intent, kind, previousBody } = annotation.metadata;
   const isEditing = previousBody !== undefined;
   const [draftBody, setDraftBody] = useState(body);
   const draftBodyRef = useRef(body);
@@ -69,6 +73,7 @@ export const CommentAnnotationView = memo(function CommentAnnotationView({
         <CardHeader className="-mt-0.5 flex h-6 flex-row items-center gap-2 gap-y-0 p-0 text-xs leading-none">
           <span className="font-semibold text-foreground">You</span>
           <span className="text-muted-foreground">now</span>
+          <NoteIntentBadge intent={intent} />
           <div className="app-saved-comment-actions ml-auto flex items-center gap-0.5">
             <Button
               size="xs"
@@ -101,7 +106,7 @@ export const CommentAnnotationView = memo(function CommentAnnotationView({
 
   return (
     <CommentCard id={id} ref={cardRef} variant="form">
-      <CardHeader className="mb-2 flex flex-row items-center gap-2 gap-y-0 p-0 text-xs">
+      <CardHeader className="mb-2 flex flex-row flex-wrap items-center gap-2 gap-y-1 p-0 text-xs">
         <span className="font-semibold text-foreground">
           {isEditing ? "Edit comment" : "New comment"}
         </span>
@@ -111,6 +116,9 @@ export const CommentAnnotationView = memo(function CommentAnnotationView({
         >
           {annotation.side}:{annotation.lineNumber}
         </Badge>
+        <div className="ml-auto">
+          <NoteIntentPicker intent={intent} onChange={(next) => onIntentChange(id, next)} />
+        </div>
       </CardHeader>
       <Textarea
         ref={textareaRef}

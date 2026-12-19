@@ -5,6 +5,7 @@ import { cn } from "../lib/cn.js";
 import { splitPath } from "../lib/fileListRows.js";
 import { focusTextEnd, isSubmitShortcut } from "../lib/keyboard.js";
 import { ComposerHint } from "./diff/ComposerHint.js";
+import { NoteIntentBadge } from "./diff/NoteIntent.js";
 import { Button } from "./ui/button.js";
 import { Textarea } from "./ui/textarea.js";
 
@@ -205,6 +206,7 @@ function NoteCard({
         <span className="font-mono text-[10.5px] tabular-nums text-muted-foreground">
           {location}
         </span>
+        <NoteIntentBadge intent={comment.intent} />
         {status !== "open" ? (
           <span
             className={cn(

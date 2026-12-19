@@ -8,11 +8,27 @@ export interface CommentContextLine {
   target: boolean;
 }
 
+/** What the reviewer expects the agent to do with a note; no label means unlabelled. */
+export const NOTE_INTENTS = ["blocking", "nit", "fyi"] as const;
+export type NoteIntent = (typeof NOTE_INTENTS)[number];
+
+/** Handoff wording, so an agent reading only the Markdown knows how to treat each note. */
+const intentHandoffLabels: Record<NoteIntent, string> = {
+  blocking: "blocking",
+  fyi: "FYI, no change needed",
+  nit: "nit, optional",
+};
+
+export function parseNoteIntent(value: unknown): NoteIntent | undefined {
+  return NOTE_INTENTS.find((intent) => intent === value);
+}
+
 export interface CommentExportRecord {
   body: string;
   contextLines: CommentContextLine[];
   filePath: string;
   id: string;
+  intent?: NoteIntent;
   lineNumber: number;
   scope?: "file" | "line";
   side: AnnotationSide;
@@ -49,11 +65,13 @@ export function formatCommentExport(records: CommentExportRecord[]): string {
     const isFileComment = record.scope === "file";
     const sideLabel = record.side === "additions" ? "new file" : "old file";
     const contextBlock = formatContextBlock(record);
+    const intent = parseNoteIntent(record.intent);
+    const intentLabel = intent ? ` [${intentHandoffLabels[intent]}]` : "";
 
     return [
-      isFileComment
+      (isFileComment
         ? `${index + 1}. ${record.filePath} (file-level note)`
-        : `${index + 1}. ${record.filePath}:${record.lineNumber} (${sideLabel})`,
+        : `${index + 1}. ${record.filePath}:${record.lineNumber} (${sideLabel})`) + intentLabel,
       "",
       "Context:",
       contextBlock,
