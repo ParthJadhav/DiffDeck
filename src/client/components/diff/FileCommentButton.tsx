@@ -2,9 +2,11 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import { createPortal } from "react-dom";
 import { MessageSquarePlus, X } from "lucide-react";
 import { toast } from "sonner";
+import type { NoteIntent } from "../../lib/commentExport.js";
 import { focusTextEnd, isSubmitShortcut } from "../../lib/keyboard.js";
 import { Button } from "../ui/button.js";
 import { ComposerHint } from "./ComposerHint.js";
+import { NoteIntentPicker } from "./NoteIntent.js";
 import {
   Dialog,
   DialogContent,
@@ -23,10 +25,12 @@ export function FileCommentButton({
 }: {
   draft: string;
   onDraftChange: (body: string) => void;
-  onSubmit: (body: string) => void;
+  onSubmit: (body: string, intent: NoteIntent | undefined) => void;
   path: string;
 }) {
   const [open, setOpen] = useState(false);
+  // Kept with the draft while the dialog closes, and cleared once the note is added.
+  const [intent, setIntent] = useState<NoteIntent>();
   const [style, setStyle] = useState<CSSProperties>({});
   const descriptionId = useId();
   const titleId = useId();
@@ -92,7 +96,8 @@ export function FileCommentButton({
   const submit = () => {
     const body = draft.trim();
     if (body.length === 0) return;
-    onSubmit(body);
+    onSubmit(body, intent);
+    setIntent(undefined);
     setOpen(false);
     triggerRef.current?.focus();
     toast.success("Added file-level note");
@@ -157,6 +162,9 @@ export function FileCommentButton({
                   placeholder="What should change in this file?"
                   value={draft}
                 />
+                <div className="mt-2">
+                  <NoteIntentPicker intent={intent} onChange={setIntent} />
+                </div>
                 <DialogFooter className="mt-3 flex-row items-center justify-end gap-2">
                   <ComposerHint action="add" />
                   <Button

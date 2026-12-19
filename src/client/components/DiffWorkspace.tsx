@@ -427,12 +427,13 @@ function useFileDiffSectionModel({
   const [structuralOutput, setStructuralOutput] = useState<string | null>(null);
 
   const handleFileCommentSubmit = useCallback(
-    (body: string) => {
+    (body: string, intent: NoteIntent | undefined) => {
       onCommentSaved({
         body,
         contextLines: [],
         filePath: file.path,
         id: `file-${crypto.randomUUID()}`,
+        intent,
         lineNumber: 0,
         scope: "file",
         side: "additions",
