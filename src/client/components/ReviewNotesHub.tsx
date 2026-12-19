@@ -86,8 +86,8 @@ export function ReviewNotesHub({
 
   if (comments.length === 0) {
     return (
-      <div className="grid h-full place-items-center px-6 text-center">
-        <div className="max-w-[15rem] space-y-2">
+      <div className="flex h-full min-h-0 flex-col overflow-y-auto">
+        <div className="mx-6 my-auto max-w-[15rem] space-y-2 self-center text-center">
           <MessageSquarePlus aria-hidden="true" className="mx-auto size-5 text-muted-foreground" />
           <p className="text-[12.5px] font-medium text-foreground">No notes yet</p>
           <p className="text-[11.5px] leading-[1.45] text-muted-foreground">
@@ -95,6 +95,7 @@ export function ReviewNotesHub({
             note for your agent.
           </p>
         </div>
+        {footer != null ? <div className="app-notes-footer shrink-0 p-2">{footer}</div> : null}
       </div>
     );
   }

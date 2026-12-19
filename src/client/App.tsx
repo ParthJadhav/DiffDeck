@@ -10,7 +10,7 @@ import { CommandMenu } from "./components/CommandMenu.js";
 import { ReReviewSummary } from "./components/ReReviewSummary.js";
 import { ReviewNotesHub } from "./components/ReviewNotesHub.js";
 import { ReviewNavigator } from "./components/ReviewNavigator.js";
-import { HandoffBar, PacketPreview } from "./components/ReviewHandoff.js";
+import { HandoffBar, PacketPreview, ReviewSummaryField } from "./components/ReviewHandoff.js";
 import { ShellState } from "./components/ShellState.js";
 import { ConfirmationDialog } from "./components/ui/confirmation-dialog.js";
 import { Button } from "./components/ui/button.js";
@@ -591,11 +591,13 @@ function DiffDeckSessionView({
   visibleFiles,
   workspaceProps,
 }: ReturnType<typeof useDiffDeckSessionModel>) {
+  const { reviewSummary } = reviewSession.state;
   const packetSource = {
     comments: orderedCommentExports,
     diffArgs: session.diffArgs,
     repoRoot: session.repoRoot,
     snapshotId: session.snapshotId,
+    summary: reviewSummary?.snapshotId === session.snapshotId ? reviewSummary.body : "",
     totalFiles: orderedFiles.length,
     viewedFiles: viewedFilePaths.size,
   };
@@ -636,7 +638,16 @@ function DiffDeckSessionView({
     notesPanel: (
       <ReviewNotesHub
         comments={orderedCommentExports}
-        footer={<PacketPreview {...packetSource} onClearAll={handleClearAllComments} />}
+        footer={
+          <div className="flex flex-col gap-2">
+            <ReviewSummaryField
+              onChange={reviewSession.setReviewSummary}
+              snapshotId={session.snapshotId}
+              summary={reviewSummary}
+            />
+            <PacketPreview {...packetSource} onClearAll={handleClearAllComments} />
+          </div>
+        }
         header={
           <ReReviewSummary
             comments={orderedCommentExports}

@@ -39,6 +39,15 @@ export interface ReviewSessionSnapshot {
   snapshotId: string;
 }
 
+/**
+ * The reviewer's overall note, stamped with the snapshot it was written for so
+ * it is never handed off against a diff the reviewer has not seen.
+ */
+export interface ReviewSummary {
+  body: string;
+  snapshotId: string;
+}
+
 export interface ReviewSessionState {
   annotationsByFile: Record<string, ReviewAnnotation[]>;
   collapsedPaths: string[];
@@ -50,6 +59,7 @@ export interface ReviewSessionState {
   filters: ReviewFilters;
   identity: string;
   reviewMode: ReviewMode;
+  reviewSummary: ReviewSummary | null;
   reviewSurface: ReviewSurface;
   selectedPath: string | null;
   snapshotId: string;
@@ -82,6 +92,7 @@ export function createReviewSession(
     filters: { ...emptyReviewFilters },
     identity: createReviewSessionIdentity(snapshot),
     reviewMode: "all",
+    reviewSummary: null,
     reviewSurface: "rich",
     selectedPath: snapshot.files[0]?.path ?? null,
     snapshotId: snapshot.snapshotId,
@@ -126,6 +137,7 @@ export function parseReviewSession(
       filters: sanitizeReviewFilters(candidate.filters),
       identity: candidate.identity,
       reviewMode: candidate.reviewMode === "focus" ? "focus" : "all",
+      reviewSummary: sanitizeReviewSummary(candidate.reviewSummary),
       reviewSurface: candidate.reviewSurface === "accessible" ? "accessible" : "rich",
       selectedPath: typeof candidate.selectedPath === "string" ? candidate.selectedPath : null,
       snapshotId: typeof candidate.snapshotId === "string" ? candidate.snapshotId : "",
@@ -449,6 +461,14 @@ function sanitizeStringRecord(value: unknown): Record<string, string> {
       (entry): entry is [string, string] => typeof entry[1] === "string",
     ),
   );
+}
+
+function sanitizeReviewSummary(value: unknown): ReviewSummary | null {
+  if (value == null || typeof value !== "object") return null;
+  const { body, snapshotId } = value as Partial<ReviewSummary>;
+  return typeof body === "string" && body.length > 0 && typeof snapshotId === "string"
+    ? { body, snapshotId }
+    : null;
 }
 
 function sanitizeAnnotations(value: unknown): Record<string, ReviewAnnotation[]> {

@@ -56,4 +56,28 @@ describe("ReviewPacket", () => {
       status: "open",
     });
   });
+
+  test("carries a trimmed summary ahead of the notes and omits a blank one", () => {
+    const base = {
+      comments: [],
+      diffArgs: [],
+      repoRoot: "/repo",
+      snapshotId: "abc",
+      totalFiles: 1,
+      viewedFiles: 1,
+    };
+    const clean = createReviewPacket({ ...base, summary: "  Looks good.\n" });
+    expect(clean.summary).toBe("Looks good.");
+    expect(formatReviewPacketMarkdown(clean)).toEndWith("## Review summary\n\nLooks good.");
+
+    const blank = JSON.parse(formatReviewPacketJson(createReviewPacket({ ...base, summary: " " })));
+    expect(blank).toMatchObject({ version: 2, comments: [] });
+    expect("summary" in blank).toBe(false);
+    expect(formatReviewPacketMarkdown(createReviewPacket(base))).toEndWith("No review comments.");
+
+    const mixed = formatReviewPacketMarkdown(
+      createReviewPacket({ ...base, comments: packet.comments, summary: "Ship after fixes" }),
+    );
+    expect(mixed).toContain("## Review summary\n\nShip after fixes\n\nAddress these");
+  });
 });
