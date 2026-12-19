@@ -51,12 +51,17 @@ export interface ReviewSummary {
   snapshotId: string;
 }
 
+export interface NoteDraft {
+  body: string;
+  intent?: NoteIntent;
+}
+
 export interface ReviewSessionState {
   annotationsByFile: Record<string, ReviewAnnotation[]>;
   collapsedPaths: string[];
   commentExports: CommentExportRecord[];
   fileIdentities: Record<string, string>;
-  fileCommentDrafts: Record<string, string>;
+  fileCommentDrafts: Record<string, NoteDraft>;
   fileOrder: FileOrder;
   fileViewMode: FileViewMode;
   filters: ReviewFilters;
@@ -114,6 +119,7 @@ export function parseReviewSession(
   try {
     const candidate = JSON.parse(raw) as Omit<Partial<ReviewSessionState>, "version"> & {
       version?: number;
+      fileCommentDraftIntents?: unknown;
     };
     if (
       (candidate.version !== 1 &&
@@ -126,12 +132,18 @@ export function parseReviewSession(
       return createReviewSession(snapshot, autoCollapsedPaths);
     }
 
+    const intents = sanitizeStringRecord(candidate.fileCommentDraftIntents);
     const hydrated: ReviewSessionState = {
       annotationsByFile: sanitizeAnnotations(candidate.annotationsByFile),
       collapsedPaths: sanitizeStringArray(candidate.collapsedPaths),
       commentExports: sanitizeCommentExports(candidate.commentExports),
       fileIdentities: sanitizeStringRecord(candidate.fileIdentities),
-      fileCommentDrafts: sanitizeStringRecord(candidate.fileCommentDrafts),
+      fileCommentDrafts: Object.fromEntries(
+        Object.entries(sanitizeStringRecord(candidate.fileCommentDrafts)).map(([path, body]) => [
+          path,
+          { body, intent: parseNoteIntent(intents[path]) },
+        ]),
+      ),
       fileOrder:
         candidate.fileOrder === "status" || candidate.fileOrder === "size"
           ? candidate.fileOrder
@@ -154,7 +166,15 @@ export function parseReviewSession(
 }
 
 export function serializeReviewSession(state: ReviewSessionState): string {
-  return JSON.stringify(state);
+  // Older clients still read file drafts as plain text. Store labels alongside them.
+  const drafts = Object.entries(state.fileCommentDrafts);
+  return JSON.stringify({
+    ...state,
+    fileCommentDrafts: Object.fromEntries(drafts.map(([path, draft]) => [path, draft.body])),
+    fileCommentDraftIntents: Object.fromEntries(
+      drafts.map(([path, draft]) => [path, draft.intent]),
+    ),
+  });
 }
 
 export function reconcileReviewSession(
@@ -200,10 +220,10 @@ export function reconcileReviewSession(
       : comment;
   });
   const nextAnnotations = { ...current.annotationsByFile };
-  const nextFileCommentDrafts: Record<string, string> = {};
-  for (const [path, body] of Object.entries(current.fileCommentDrafts)) {
+  const nextFileCommentDrafts: Record<string, NoteDraft> = {};
+  for (const [path, draft] of Object.entries(current.fileCommentDrafts)) {
     const nextPath = renamedPaths.get(path) ?? path;
-    if (currentPaths.has(nextPath)) nextFileCommentDrafts[nextPath] = body;
+    if (currentPaths.has(nextPath)) nextFileCommentDrafts[nextPath] = draft;
   }
   for (const [previousPath, nextPath] of renamedPaths) {
     if (nextAnnotations[previousPath] == null) continue;
@@ -319,14 +339,16 @@ export function updateReviewComment(
       state.annotationsByFile,
       comment.filePath,
       (current) =>
-        current.map((annotation) =>
-          annotation.metadata.id === comment.id
-            ? {
-                ...annotation,
-                metadata: { ...annotation.metadata, body: comment.body, intent: comment.intent },
-              }
-            : annotation,
-        ),
+        current.map((annotation) => {
+          const { metadata } = annotation;
+          if (metadata.id !== comment.id) return annotation;
+          // Keep an inline draft open. Cancel must restore the latest saved note.
+          const patch =
+            metadata.kind === "comment-form"
+              ? { previousBody: comment.body, previousIntent: comment.intent }
+              : { body: comment.body, intent: comment.intent };
+          return { ...annotation, metadata: { ...metadata, ...patch } };
+        }),
     ),
     commentExports: upsertComment(state.commentExports, comment),
   };

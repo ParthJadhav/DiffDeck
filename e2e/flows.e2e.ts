@@ -344,7 +344,9 @@ test("labels work in the linear view, on file notes, and in Notes edit", async (
   await fileNote.getByRole("textbox").fill("File FYI");
   await fileNote.getByRole("button", { name: "FYI" }).click();
   await fileNote.getByRole("button", { name: "Keep draft" }).click();
+  await page.reload();
   await file.getByRole("button", { name: "Add file-level note to src/app.ts" }).click();
+  await expect(fileNote.getByRole("textbox")).toHaveValue("File FYI");
   await pressed(fileNote, "FYI").toHaveAttribute("aria-pressed", "true");
   await fileNote.getByRole("button", { name: "Add note" }).click();
   await file.getByRole("button", { name: "Add file-level note to src/app.ts" }).click();
@@ -364,10 +366,17 @@ test("labels work in the linear view, on file notes, and in Notes edit", async (
   await fileCard.getByRole("button", { name: "FYI" }).click();
   await fileCard.getByRole("button", { name: "Save", exact: true }).click();
   await expect(fileCard.locator("[data-intent]")).toHaveCount(0);
+  await file.getByRole("button", { name: "Edit comment" }).click();
+  await file
+    .getByRole("group", { name: "Note label" })
+    .getByRole("button", { name: "FYI" })
+    .click();
   await lineCard.getByRole("button", { name: "Edit note in src/app.ts" }).click();
   await lineCard.getByRole("button", { name: "Nit" }).click();
   await lineCard.getByRole("button", { name: "Save", exact: true }).click();
   await expect(lineCard.locator('[data-intent="nit"]')).toBeVisible();
+  await pressed(file, "FYI").toHaveAttribute("aria-pressed", "true");
+  await file.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(file.locator('[data-variant="saved"] [data-intent="nit"]')).toBeVisible();
 
   await page.getByText("Preview exact packet", { exact: true }).click();

@@ -14,6 +14,7 @@ import {
   updateReviewComment,
   updateReviewPathSet,
   type ReviewAnnotation,
+  type NoteDraft,
   type FileOrder,
   type FileViewMode,
   type ReviewMode,
@@ -31,7 +32,7 @@ export interface UseReviewSessionResult {
   deleteComment: (id: string) => void;
   setCollapsed: (path: string, value: boolean) => void;
   setFilters: (filters: ReviewFilters) => void;
-  setFileCommentDraft: (path: string, body: string) => void;
+  setFileCommentDraft: (path: string, draft: NoteDraft) => void;
   setFileOrder: (order: FileOrder) => void;
   setFileViewMode: (mode: FileViewMode) => void;
   setReviewMode: (mode: ReviewMode) => void;
@@ -194,11 +195,11 @@ export function useReviewSession(
     setState((current) => ({ ...current, filters }));
   }, []);
 
-  const setFileCommentDraft = useCallback((path: string, body: string) => {
+  const setFileCommentDraft = useCallback((path: string, draft: NoteDraft) => {
     setState((current) => {
       const next = { ...current.fileCommentDrafts };
-      if (body.length === 0) delete next[path];
-      else next[path] = body;
+      if (draft.body.length === 0 && !draft.intent) delete next[path];
+      else next[path] = draft;
       return { ...current, fileCommentDrafts: next };
     });
   }, []);

@@ -1,6 +1,7 @@
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CornerDownRight, Edit3, MessageSquarePlus, RotateCcw, Trash2 } from "lucide-react";
-import type { CommentExportRecord, NoteIntent } from "../lib/commentExport.js";
+import type { NoteDraft } from "../lib/reviewSession.js";
+import type { CommentExportRecord } from "../lib/commentExport.js";
 import { cn } from "../lib/cn.js";
 import { splitPath } from "../lib/fileListRows.js";
 import { focusTextEnd, isSubmitShortcut } from "../lib/keyboard.js";
@@ -9,7 +10,6 @@ import { NoteIntentBadge, NoteIntentPicker } from "./diff/NoteIntent.js";
 import { Button } from "./ui/button.js";
 import { Textarea } from "./ui/textarea.js";
 
-type NoteDraft = { body: string; intent?: NoteIntent };
 type NoteFilter = "all" | "open" | "stale" | "resolved";
 const noteFilters: readonly NoteFilter[] = ["all", "open", "stale", "resolved"];
 const filterLabels: Record<NoteFilter, string> = {
