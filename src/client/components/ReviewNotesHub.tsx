@@ -1,6 +1,7 @@
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CornerDownRight, Edit3, MessageSquarePlus, RotateCcw, Trash2 } from "lucide-react";
 import type { NoteDraft } from "../lib/reviewSession.js";
+import { filterNotes, type LabelFilter, type NoteFilter } from "../lib/noteFilters.js";
 import type { CommentExportRecord } from "../lib/commentExport.js";
 import { cn } from "../lib/cn.js";
 import { splitPath } from "../lib/fileListRows.js";
@@ -10,7 +11,13 @@ import { NoteIntentBadge, NoteIntentPicker } from "./diff/NoteIntent.js";
 import { Button } from "./ui/button.js";
 import { Textarea } from "./ui/textarea.js";
 
-type NoteFilter = "all" | "open" | "stale" | "resolved";
+const labelOptions = [
+  ["all", "All labels"],
+  ["blocking", "Blocking"],
+  ["nit", "Nit"],
+  ["fyi", "FYI"],
+  ["unlabelled", "Unlabelled"],
+] as const;
 const noteFilters: readonly NoteFilter[] = ["all", "open", "stale", "resolved"];
 const filterLabels: Record<NoteFilter, string> = {
   all: "All",
@@ -39,6 +46,9 @@ export function ReviewNotesHub({
   onJump: (comment: CommentExportRecord) => void;
   onUpdate: (comment: CommentExportRecord) => void;
 }) {
+  const [label, setLabel] = useState<LabelFilter>("all");
+  const labelSelect = useRef<HTMLSelectElement>(null);
+  const allStatuses = useRef<HTMLButtonElement>(null);
   const [filter, setFilter] = useState<NoteFilter>("all");
   const [editing, setEditing] = useState<(NoteDraft & { id: string }) | null>(null);
   const pendingFocus = useRef<string | null>(null);
@@ -46,30 +56,14 @@ export function ReviewNotesHub({
     if (editing != null || pendingFocus.current == null) return;
     const id = pendingFocus.current;
     pendingFocus.current = null;
-    document
-      .querySelector<HTMLElement>(`[data-note-id="${CSS.escape(id)}"]`)
-      ?.focus({ preventScroll: true });
+    const card = document.querySelector<HTMLElement>(`[data-note-id="${CSS.escape(id)}"]`);
+    // Changing a label can move this note out of the filtered list.
+    (card ?? labelSelect.current)?.focus({ preventScroll: true });
   }, [editing]);
-  const counts = useMemo(() => {
-    const result: Record<NoteFilter, number> = {
-      all: comments.length,
-      open: 0,
-      resolved: 0,
-      stale: 0,
-    };
-    for (const comment of comments) result[comment.status ?? "open"] += 1;
-    return result;
-  }, [comments]);
-  const groups = useMemo(() => {
-    const byFile = new Map<string, CommentExportRecord[]>();
-    for (const comment of comments) {
-      if (filter !== "all" && (comment.status ?? "open") !== filter) continue;
-      const group = byFile.get(comment.filePath);
-      if (group == null) byFile.set(comment.filePath, [comment]);
-      else group.push(comment);
-    }
-    return [...byFile];
-  }, [comments, filter]);
+  const { labels, counts, groups } = useMemo(
+    () => filterNotes(comments, label, filter),
+    [comments, label, filter],
+  );
 
   // Leaving the editor returns focus to the note card, so the reviewer's place
   // in the queue survives and global shortcuts are live again.
@@ -104,6 +98,26 @@ export function ReviewNotesHub({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {(label !== "all" || labels.unlabelled < labels.all) && (
+        <div className="flex shrink-0 items-center gap-2 px-2 pt-2 text-[11.5px]">
+          <select
+            ref={labelSelect}
+            aria-label="Filter notes by label"
+            value={label}
+            onChange={(event) => setLabel(event.target.value as LabelFilter)}
+            className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background px-1.5 text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {labelOptions.map(([value, name]) => (
+              <option key={value} value={value} disabled={labels[value] === 0 && label !== value}>
+                {name} ({labels[value]})
+              </option>
+            ))}
+          </select>
+          <span role="status" className="shrink-0 tabular-nums text-muted-foreground">
+            {counts[filter]} of {comments.length} notes
+          </span>
+        </div>
+      )}
       <div className="flex h-10 shrink-0 items-center px-2">
         <div
           role="group"
@@ -113,11 +127,12 @@ export function ReviewNotesHub({
           {noteFilters.map((value) => (
             <button
               key={value}
+              ref={value === "all" ? allStatuses : undefined}
               type="button"
               aria-pressed={filter === value}
               disabled={value !== "all" && counts[value] === 0 && filter !== value}
               onClick={() => setFilter(value)}
-              className="app-segmented-item flex h-6 min-w-0 flex-1 items-center justify-center gap-1 rounded px-1"
+              className="app-segmented-item flex h-6 min-w-0 flex-auto items-center justify-center gap-1 rounded px-1"
             >
               <span className="truncate">{filterLabels[value]}</span>
               <span className="font-mono text-[10px] tabular-nums opacity-70">{counts[value]}</span>
@@ -125,12 +140,29 @@ export function ReviewNotesHub({
           ))}
         </div>
       </div>
-      {header != null ? <div className="shrink-0 px-2 pb-2">{header}</div> : null}
+      {label !== "all" ? (
+        <p className="shrink-0 px-3 pb-2 text-[11px] text-muted-foreground">
+          Handoff includes all notes.
+        </p>
+      ) : header != null ? (
+        <div className="shrink-0 px-2 pb-2">{header}</div>
+      ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2">
         {groups.length === 0 ? (
-          <p className="px-2 py-6 text-center text-[11.5px] text-muted-foreground">
-            No {filter} notes.
-          </p>
+          <div className="px-2 py-6 text-center text-[11.5px] text-muted-foreground">
+            <p>No matching notes.</p>
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => {
+                setLabel("all");
+                setFilter("all");
+                allStatuses.current?.focus();
+              }}
+            >
+              Clear note filters
+            </Button>
+          </div>
         ) : (
           groups.map(([filePath, notes]) => {
             const { basename, directory } = splitPath(filePath);

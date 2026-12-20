@@ -117,7 +117,11 @@ Each file header can create a file-level note, copy its repository-relative path
 open the configured editor at the selected line. The Notes tab consolidates file and line notes
 for edit, delete, reopen, and source jumps. Any note, including file-level and accessible-patch
 notes, can optionally be labelled Blocking, Nit, or FYI so the agent knows which notes must be
-fixed; Notes edit can change or clear the label, and it travels with the note into the packet. After the diff changes, a review summary is left out
+fixed. Edit or clear a label in Notes. Once a note has a label, choose a label in the Notes tab
+and use the status buttons to narrow the list further. For example, choose Blocking and Open to
+find outstanding blockers. The handoff still includes every note and its label.
+
+After the diff changes, a review summary is left out
 of the packet until you keep or edit it. Before handoff, expand Preview exact packet to
 inspect the exact Markdown or versioned JSON that will be copied, downloaded, or sent to the launch
 terminal.

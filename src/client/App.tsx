@@ -637,6 +637,7 @@ function DiffDeckSessionView({
     ),
     notesPanel: (
       <ReviewNotesHub
+        key={orderedCommentExports.length === 0 ? "empty" : "notes"}
         comments={orderedCommentExports}
         footer={
           <div className="flex flex-col gap-2">

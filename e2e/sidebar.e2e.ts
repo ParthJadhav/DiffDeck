@@ -158,6 +158,58 @@ test("notes get their own tab, grouped by file, and rows show note counts", asyn
   await expect(notesTab).toHaveAttribute("aria-selected", "true");
 });
 
+test("filtering Notes by label preserves the full handoff and recovers after relabelling", async ({
+  diagnostics,
+  page,
+}) => {
+  void diagnostics;
+  await page.goto("/?file=src%2Fapp.ts");
+  const file = page.locator('[data-file-path="src/app.ts"]');
+  await page.getByRole("tab", { name: /^Notes/ }).click();
+  const picker = page.getByRole("combobox", { name: "Filter notes by label" });
+  for (const [body, label] of [
+    ["Legacy note", ""],
+    ["Missing check", "Blocking"],
+    ["Naming", "Nit"],
+  ] as const) {
+    await file.getByRole("button", { name: "Add file-level note to src/app.ts" }).click();
+    const dialog = page.getByRole("dialog", { name: "File-level note" });
+    await dialog.getByRole("textbox").fill(body);
+    if (label) await dialog.getByRole("button", { name: label }).click();
+    await dialog.getByRole("button", { name: "Add note" }).click();
+    if (!label) await expect(picker).toHaveCount(0);
+  }
+  const cards = page.locator("[data-note-id]");
+  await picker.selectOption("unlabelled");
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toContainText("Legacy note");
+  await picker.selectOption("blocking");
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toContainText("Missing check");
+  const status = page.getByRole("group", { name: "Filter review notes" });
+  await status.getByRole("button", { name: /Open.*1/ }).click();
+  await expect(page.getByRole("button", { name: "Copy 3 notes for agent" })).toBeVisible();
+  await page.getByText("Preview exact packet", { exact: true }).click();
+  const markdown = page.getByLabel("Exact markdown review packet");
+  for (const body of ["Legacy note", "Missing check", "Naming"]) {
+    await expect(markdown).toContainText(body);
+  }
+  await page.keyboard.press("Escape");
+  await cards.getByRole("button", { name: "Edit note in src/app.ts" }).click();
+  await cards.getByRole("button", { name: "FYI" }).click();
+  await cards.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(picker).toBeFocused();
+  await expect(cards).toHaveCount(0);
+  await page.getByRole("button", { name: "Clear note filters" }).click();
+  await expect(cards).toHaveCount(3);
+  await expect(picker).toHaveValue("all");
+  await expect(status.getByRole("button", { name: /All.*3/ })).toBeFocused();
+  await expect(status.getByRole("button", { name: /All.*3/ })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+});
+
 test("active review filters are stated in the list and clear in one click", async ({
   diagnostics,
   page,
