@@ -16,6 +16,8 @@ All notable changes to DiffDeck. Versions follow [Semantic Versioning](https://s
   shows on the note and in Notes, survives edits and reloads, and reaches the agent as
   `[blocking]`, `[nit, optional]` or `[FYI, no change needed]` in Markdown and `intent` in JSON.
   Unlabelled and earlier notes are unchanged.
+- **Filter Notes by label.** Combine Blocking, Nit, FYI or Unlabelled with the status buttons.
+  Filtering changes only the list. The review packet still includes every note.
 
 ## [0.9.0] — 2026-11-08
 
