@@ -50,6 +50,7 @@ import { Skeleton } from "./ui/skeleton.js";
 import { CommentAnnotationView } from "./diff/CommentAnnotation.js";
 import {
   addCommentForm,
+  newCommentId,
   patchAnnotationMeta,
   type CommentAnnotation,
 } from "./diff/commentAnnotationModel.js";
@@ -432,7 +433,7 @@ function useFileDiffSectionModel({
         body,
         contextLines: [],
         filePath: file.path,
-        id: `file-${crypto.randomUUID()}`,
+        id: newCommentId("file"),
         intent,
         lineNumber: 0,
         scope: "file",
@@ -589,20 +590,7 @@ function useFileDiffSectionModel({
 
   const handleCommentCancel = useCallback(
     (id: string) => {
-      onAnnotationsChange(filePath, (current) => {
-        const target = current.find((annotation) => annotation.metadata.id === id);
-        const previousBody = target?.metadata.previousBody;
-        if (previousBody !== undefined) {
-          return patchAnnotationMeta(current, id, {
-            body: previousBody,
-            intent: target?.metadata.previousIntent,
-            kind: "comment",
-            previousBody: undefined,
-            previousIntent: undefined,
-          });
-        }
-        return current.filter((annotation) => annotation.metadata.id !== id);
-      });
+      onAnnotationsChange(filePath, (current) => current.filter((row) => row.metadata.id !== id));
       onSelectedLinesChange(filePath, null);
       // Discarding a new composer unmounts the focused textarea; keep focus in
       // the workspace instead of dropping it on <body>.
@@ -622,8 +610,6 @@ function useFileDiffSectionModel({
         if (target == null || target.metadata.kind !== "comment") return current;
         return patchAnnotationMeta(current, id, {
           kind: "comment-form",
-          previousBody: target.metadata.body,
-          previousIntent: target.metadata.intent,
         });
       });
     },

@@ -18,9 +18,7 @@ export interface ReviewAnnotationMetadata {
   id: string;
   intent?: NoteIntent;
   kind: ReviewCommentKind;
-  previousBody?: string;
-  /** The saved label while an edit is open, restored on cancel. */
-  previousIntent?: NoteIntent;
+  editing?: boolean;
 }
 
 export interface ReviewAnnotation {
@@ -57,7 +55,7 @@ export interface NoteDraft {
 }
 
 export interface ReviewSessionState {
-  annotationsByFile: Record<string, ReviewAnnotation[]>;
+  inlineDrafts: Record<string, ReviewAnnotation[]>;
   collapsedPaths: string[];
   commentExports: CommentExportRecord[];
   fileIdentities: Record<string, string>;
@@ -90,7 +88,7 @@ export function createReviewSession(
   autoCollapsedPaths: readonly string[] = [],
 ): ReviewSessionState {
   return {
-    annotationsByFile: {},
+    inlineDrafts: {},
     collapsedPaths: uniqueExistingPaths(autoCollapsedPaths, snapshot.files),
     commentExports: [],
     fileIdentities: buildFileIdentities(snapshot.files),
@@ -120,6 +118,7 @@ export function parseReviewSession(
     const candidate = JSON.parse(raw) as Omit<Partial<ReviewSessionState>, "version"> & {
       version?: number;
       fileCommentDraftIntents?: unknown;
+      annotationsByFile?: unknown;
     };
     if (
       (candidate.version !== 1 &&
@@ -133,10 +132,13 @@ export function parseReviewSession(
     }
 
     const intents = sanitizeStringRecord(candidate.fileCommentDraftIntents);
+    const byId = new Map(
+      sanitizeCommentExports(candidate.commentExports).map((note) => [note.id, note]),
+    );
     const hydrated: ReviewSessionState = {
-      annotationsByFile: sanitizeAnnotations(candidate.annotationsByFile),
+      inlineDrafts: sanitizeAnnotations(candidate.annotationsByFile, byId),
       collapsedPaths: sanitizeStringArray(candidate.collapsedPaths),
-      commentExports: sanitizeCommentExports(candidate.commentExports),
+      commentExports: [...byId.values()],
       fileIdentities: sanitizeStringRecord(candidate.fileIdentities),
       fileCommentDrafts: Object.fromEntries(
         Object.entries(sanitizeStringRecord(candidate.fileCommentDrafts)).map(([path, body]) => [
@@ -168,8 +170,10 @@ export function parseReviewSession(
 export function serializeReviewSession(state: ReviewSessionState): string {
   // Older clients still read file drafts as plain text. Store labels alongside them.
   const drafts = Object.entries(state.fileCommentDrafts);
+  const { inlineDrafts, ...saved } = state;
   return JSON.stringify({
-    ...state,
+    ...saved,
+    annotationsByFile: inlineDrafts,
     fileCommentDrafts: Object.fromEntries(drafts.map(([path, draft]) => [path, draft.body])),
     fileCommentDraftIntents: Object.fromEntries(
       drafts.map(([path, draft]) => [path, draft.intent]),
@@ -219,7 +223,7 @@ export function reconcileReviewSession(
       ? { ...comment, filePath: renamedPath ?? comment.filePath, status: "stale" as const }
       : comment;
   });
-  const nextAnnotations = { ...current.annotationsByFile };
+  const nextAnnotations = { ...current.inlineDrafts };
   const nextFileCommentDrafts: Record<string, NoteDraft> = {};
   for (const [path, draft] of Object.entries(current.fileCommentDrafts)) {
     const nextPath = renamedPaths.get(path) ?? path;
@@ -247,7 +251,7 @@ export function reconcileReviewSession(
 
   return {
     ...current,
-    annotationsByFile: nextAnnotations,
+    inlineDrafts: nextAnnotations,
     collapsedPaths: nextCollapsed,
     commentExports: nextComments,
     fileIdentities: nextIdentities,
@@ -274,7 +278,7 @@ export function updateReviewAnnotations(
   path: string,
   updater: (current: ReviewAnnotation[]) => ReviewAnnotation[],
 ): Record<string, ReviewAnnotation[]> {
-  const previous = annotationsByFile[path] ?? [];
+  const previous = Object.hasOwn(annotationsByFile, path) ? annotationsByFile[path]! : [];
   const next = updater(previous);
   if (next === previous) return annotationsByFile as Record<string, ReviewAnnotation[]>;
   if (next.length === 0) {
@@ -286,85 +290,89 @@ export function updateReviewAnnotations(
   return { ...annotationsByFile, [path]: next };
 }
 
-/**
- * Notes live in two shapes: the exported records (what the packet carries)
- * and the per-file annotations the diff renders. These three operations are
- * the only way to change a saved note, so both shapes always agree.
- */
+/** Group the canonical records once per saved edit, never per keystroke. */
+export function savedAnnotations(comments: CommentExportRecord[]) {
+  const files = new Map<string, ReviewAnnotation[]>();
+  for (const { id, body, side, lineNumber, intent, filePath, scope } of comments) {
+    if (scope === "file") continue;
+    const list = files.get(filePath) ?? [];
+    list.push({ side, lineNumber, metadata: { id, body, intent, kind: "comment" } });
+    files.set(filePath, list);
+  }
+  return Object.fromEntries(files);
+}
+
+/** Overlay drafts by ID, leaving unaffected file views stable. */
+export function reviewAnnotations(
+  { commentExports, inlineDrafts }: Pick<ReviewSessionState, "commentExports" | "inlineDrafts">,
+  saved = savedAnnotations(commentExports),
+) {
+  const result = { ...saved };
+  for (const [path, forms] of Object.entries(inlineDrafts)) {
+    const drafts = new Map(forms.map((form) => [form.metadata.id, form]));
+    const rows = Object.hasOwn(saved, path) ? saved[path]! : [];
+    const merged = rows.map((row) => {
+      const form = drafts.get(row.metadata.id);
+      if (!form) return row;
+      drafts.delete(row.metadata.id);
+      return { ...row, metadata: { ...form.metadata, editing: true } };
+    });
+    result[path] = [...merged, ...drafts.values()];
+  }
+  return result;
+}
+
+export function editInlineDrafts(
+  state: ReviewSessionState,
+  path: string,
+  updater: (current: ReviewAnnotation[]) => ReviewAnnotation[],
+) {
+  const view = reviewAnnotations({
+    commentExports: state.commentExports.filter((comment) => comment.filePath === path),
+    inlineDrafts: Object.hasOwn(state.inlineDrafts, path)
+      ? { [path]: state.inlineDrafts[path]! }
+      : {},
+  });
+  const current = Object.hasOwn(view, path) ? view[path]! : [];
+  const next = updater(current);
+  if (next === current) return state;
+  const inlineDrafts = updateReviewAnnotations(state.inlineDrafts, path, () =>
+    next.filter((row) => row.metadata.kind === "comment-form"),
+  );
+  return { ...state, inlineDrafts };
+}
+
 export function saveReviewComment(
   state: ReviewSessionState,
   comment: CommentExportRecord,
 ): ReviewSessionState {
-  const annotationsByFile =
-    comment.scope === "line"
-      ? updateReviewAnnotations(state.annotationsByFile, comment.filePath, (current) => {
-          const metadata = {
-            body: comment.body,
-            id: comment.id,
-            intent: comment.intent,
-            kind: "comment" as const,
-          };
-          return current.some((annotation) => annotation.metadata.id === comment.id)
-            ? current.map((annotation) =>
-                annotation.metadata.id === comment.id
-                  ? {
-                      ...annotation,
-                      metadata: {
-                        ...annotation.metadata,
-                        ...metadata,
-                        previousBody: undefined,
-                        previousIntent: undefined,
-                      },
-                    }
-                  : annotation,
-              )
-            : [...current, { side: comment.side, lineNumber: comment.lineNumber, metadata }];
-        })
-      : state.annotationsByFile;
   return {
-    ...state,
-    annotationsByFile,
-    commentExports: upsertComment(state.commentExports, comment),
+    ...updateReviewComment(state, comment),
+    inlineDrafts: updateReviewAnnotations(state.inlineDrafts, comment.filePath, (rows) =>
+      rows.filter((row) => row.metadata.id !== comment.id),
+    ),
   };
 }
 
-/** Edits a saved note's body, label or status without touching an open composer. */
+/** Edits from Notes leave any in-progress inline draft alone. */
 export function updateReviewComment(
   state: ReviewSessionState,
   comment: CommentExportRecord,
 ): ReviewSessionState {
-  return {
-    ...state,
-    annotationsByFile: updateReviewAnnotations(
-      state.annotationsByFile,
-      comment.filePath,
-      (current) =>
-        current.map((annotation) => {
-          const { metadata } = annotation;
-          if (metadata.id !== comment.id) return annotation;
-          // Keep an inline draft open. Cancel must restore the latest saved note.
-          const patch =
-            metadata.kind === "comment-form"
-              ? { previousBody: comment.body, previousIntent: comment.intent }
-              : { body: comment.body, intent: comment.intent };
-          return { ...annotation, metadata: { ...metadata, ...patch } };
-        }),
-    ),
-    commentExports: upsertComment(state.commentExports, comment),
-  };
+  return { ...state, commentExports: upsertComment(state.commentExports, comment) };
 }
 
 export function deleteReviewComment(state: ReviewSessionState, id: string): ReviewSessionState {
-  let annotationsByFile = state.annotationsByFile;
-  for (const [path, annotations] of Object.entries(state.annotationsByFile)) {
+  let inlineDrafts = state.inlineDrafts;
+  for (const [path, annotations] of Object.entries(state.inlineDrafts)) {
     if (!annotations.some((annotation) => annotation.metadata.id === id)) continue;
-    annotationsByFile = updateReviewAnnotations(annotationsByFile, path, (current) =>
+    inlineDrafts = updateReviewAnnotations(inlineDrafts, path, (current) =>
       current.filter((annotation) => annotation.metadata.id !== id),
     );
   }
   return {
     ...state,
-    annotationsByFile,
+    inlineDrafts,
     commentExports: state.commentExports.filter((comment) => comment.id !== id),
   };
 }
@@ -509,19 +517,29 @@ function sanitizeReviewSummary(value: unknown): ReviewSummary | null {
     : null;
 }
 
-function sanitizeAnnotations(value: unknown): Record<string, ReviewAnnotation[]> {
+function sanitizeAnnotations(
+  value: unknown,
+  saved: ReadonlyMap<string, CommentExportRecord>,
+): Record<string, ReviewAnnotation[]> {
   if (value == null || typeof value !== "object" || Array.isArray(value)) return {};
   const result: Record<string, ReviewAnnotation[]> = {};
   for (const [path, annotations] of Object.entries(value)) {
     if (!Array.isArray(annotations)) continue;
-    const valid = annotations.filter(isReviewAnnotation).map((annotation) => ({
-      ...annotation,
-      metadata: {
-        ...annotation.metadata,
-        intent: parseNoteIntent(annotation.metadata.intent),
-        previousIntent: parseNoteIntent(annotation.metadata.previousIntent),
-      },
-    }));
+    // Older sessions also stored saved annotations. Recover orphan text as a
+    // draft, but never overwrite a saved record with its stale display copy.
+    const valid = annotations
+      .filter(isReviewAnnotation)
+      .filter(({ metadata }) => metadata.kind === "comment-form" || !saved.has(metadata.id))
+      .map(({ side, lineNumber, metadata }) => ({
+        side,
+        lineNumber,
+        metadata: {
+          id: metadata.id,
+          body: metadata.body,
+          kind: "comment-form" as const,
+          intent: parseNoteIntent(metadata.intent),
+        },
+      }));
     if (valid.length > 0) result[path] = valid;
   }
   return result;

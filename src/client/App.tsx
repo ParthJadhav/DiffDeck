@@ -505,7 +505,7 @@ function useDiffDeckSessionModel({
   } satisfies Omit<SidebarProps, "footer" | "headerActions" | "notesPanel">;
 
   const workspaceProps = {
-    annotationsByFile: reviewSession.state.annotationsByFile,
+    annotationsByFile: reviewSession.annotationsByFile,
     collapsedFilePaths,
     commentExports: orderedCommentExports,
     capabilities: session.capabilities,

@@ -17,8 +17,9 @@ export function patchAnnotationMeta(
   );
 }
 
-export function newLineCommentId(side: AnnotationSide, lineNumber: number): string {
-  return `${side}-${lineNumber}-${Date.now()}`;
+// getRandomValues is available on HTTP LAN origins served with --host.
+export function newCommentId(scope: "file" | "line"): string {
+  return `${scope}-${crypto.getRandomValues(new Uint32Array(4)).join("-")}`;
 }
 
 /** Opens a composer at a line unless one is already open there. */
@@ -40,6 +41,6 @@ function createCommentAnnotation(side: AnnotationSide, lineNumber: number): Comm
   return {
     side,
     lineNumber,
-    metadata: { body: "", id: newLineCommentId(side, lineNumber), kind: "comment-form" },
+    metadata: { body: "", id: newCommentId("line"), kind: "comment-form" },
   };
 }
