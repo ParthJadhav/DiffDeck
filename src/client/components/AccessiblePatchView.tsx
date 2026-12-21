@@ -21,7 +21,7 @@ import { cn } from "../lib/cn.js";
 import { emitAppEvent, onAppEvent } from "../lib/appEvents.js";
 import type { DiffFileSummary } from "../../server/protocol.js";
 import { isSubmitShortcut, shouldIgnoreShortcutEvent } from "../lib/keyboard.js";
-import { newLineCommentId } from "./diff/commentAnnotationModel.js";
+import { newCommentId } from "./diff/commentAnnotationModel.js";
 import { ComposerHint } from "./diff/ComposerHint.js";
 import { NoteIntentBadge, NoteIntentPicker } from "./diff/NoteIntent.js";
 import { Button } from "./ui/button.js";
@@ -170,7 +170,7 @@ function AccessiblePatchViewContent({
         unresolvedFile: null,
       }),
       filePath: file.path,
-      id: newLineCommentId(row.side, lineNumber),
+      id: newCommentId("line"),
       intent: composer.intent,
       lineNumber,
       scope: "line",

@@ -50,6 +50,7 @@ import { Skeleton } from "./ui/skeleton.js";
 import { CommentAnnotationView } from "./diff/CommentAnnotation.js";
 import {
   addCommentForm,
+  newCommentId,
   patchAnnotationMeta,
   type CommentAnnotation,
 } from "./diff/commentAnnotationModel.js";
@@ -432,7 +433,7 @@ function useFileDiffSectionModel({
         body,
         contextLines: [],
         filePath: file.path,
-        id: `file-${crypto.randomUUID()}`,
+        id: newCommentId("file"),
         intent,
         lineNumber: 0,
         scope: "file",

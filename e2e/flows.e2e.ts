@@ -316,6 +316,10 @@ test("labels work in the linear view, on file notes, and in Notes edit", async (
   page,
 }) => {
   void diagnostics;
+  // Plain HTTP on a LAN has getRandomValues but lacks randomUUID.
+  await page.addInitScript(() => {
+    Object.defineProperty(crypto, "randomUUID", { value: undefined });
+  });
   await page.goto("/?file=src%2Fapp.ts");
   await page.getByRole("button", { name: "Open accessible linear patch view" }).click();
   const patch = page.getByRole("main", { name: /Accessible patch for/ });
