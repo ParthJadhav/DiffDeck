@@ -18,7 +18,7 @@ export function patchAnnotationMeta(
 }
 
 export function newLineCommentId(side: AnnotationSide, lineNumber: number): string {
-  return `${side}-${lineNumber}-${Date.now()}`;
+  return `${side}-${lineNumber}-${crypto.randomUUID()}`;
 }
 
 /** Opens a composer at a line unless one is already open there. */

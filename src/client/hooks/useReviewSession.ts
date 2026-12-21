@@ -10,7 +10,9 @@ import {
   reconcileAnnotationsToComments,
   saveReviewComment,
   serializeReviewSession,
-  updateReviewAnnotations,
+  editInlineDrafts,
+  reviewAnnotations,
+  savedAnnotations,
   updateReviewComment,
   updateReviewPathSet,
   type ReviewAnnotation,
@@ -26,6 +28,7 @@ import type { ReviewFilters } from "../lib/fileFilters.js";
 
 export interface UseReviewSessionResult {
   state: ReviewSessionState;
+  annotationsByFile: Record<string, ReviewAnnotation[]>;
   collapsedPaths: ReadonlySet<string>;
   viewedPaths: ReadonlySet<string>;
   clearComments: () => void;
@@ -99,10 +102,7 @@ export function useReviewSession(
       if (commentExports === current.commentExports) return current;
       return {
         ...current,
-        annotationsByFile: reconcileAnnotationsToComments(
-          current.annotationsByFile,
-          commentExports,
-        ),
+        inlineDrafts: reconcileAnnotationsToComments(current.inlineDrafts, commentExports),
         commentExports,
       };
     });
@@ -133,10 +133,7 @@ export function useReviewSession(
 
   const updateAnnotations = useCallback(
     (path: string, updater: (current: ReviewAnnotation[]) => ReviewAnnotation[]) => {
-      setState((current) => ({
-        ...current,
-        annotationsByFile: updateReviewAnnotations(current.annotationsByFile, path, updater),
-      }));
+      setState((current) => editInlineDrafts(current, path, updater));
     },
     [],
   );
@@ -160,7 +157,7 @@ export function useReviewSession(
   }, []);
 
   const clearComments = useCallback(() => {
-    setState((current) => ({ ...current, annotationsByFile: {}, commentExports: [] }));
+    setState((current) => ({ ...current, inlineDrafts: {}, commentExports: [] }));
   }, []);
 
   const removeCommentsByStatus = useCallback((status: "resolved" | "stale") => {
@@ -174,8 +171,8 @@ export function useReviewSession(
       if (removedIds.size === 0) return current;
       return {
         ...current,
-        annotationsByFile: Object.fromEntries(
-          Object.entries(current.annotationsByFile).flatMap(([path, annotations]) => {
+        inlineDrafts: Object.fromEntries(
+          Object.entries(current.inlineDrafts).flatMap(([path, annotations]) => {
             const kept = annotations.filter(
               (annotation) => !removedIds.has(annotation.metadata.id),
             );
@@ -234,8 +231,15 @@ export function useReviewSession(
     }));
   }, []);
 
+  const { inlineDrafts, commentExports } = state;
+  const saved = useMemo(() => savedAnnotations(commentExports), [commentExports]);
+  const annotationsByFile = useMemo(
+    () => reviewAnnotations({ inlineDrafts, commentExports }, saved),
+    [inlineDrafts, commentExports, saved],
+  );
   return {
     state,
+    annotationsByFile,
     collapsedPaths,
     viewedPaths,
     clearComments,

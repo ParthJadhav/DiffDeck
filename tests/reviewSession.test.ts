@@ -6,6 +6,8 @@ import {
   deleteReviewComment,
   parseReviewSession,
   reconcileAnnotationsToComments,
+  reviewAnnotations,
+  editInlineDrafts,
   reconcileCommentAnchors,
   reconcileReviewSession,
   saveReviewComment,
@@ -41,7 +43,7 @@ describe("ReviewSession", () => {
     state.fileViewMode = "list";
     state.reviewMode = "focus";
     state.reviewSurface = "accessible";
-    state.annotationsByFile["src/a.ts"] = [
+    state.inlineDrafts["src/a.ts"] = [
       {
         side: "additions",
         lineNumber: 2,
@@ -167,7 +169,11 @@ describe("ReviewSession", () => {
       viewedPaths: ["src/a.ts", "removed.ts"],
     });
     expect(parseReviewSession(malformed, first)).toMatchObject({
-      annotationsByFile: { "src/a.ts": [{ lineNumber: 3, side: "deletions" }] },
+      inlineDrafts: {
+        "src/a.ts": [
+          { lineNumber: 3, side: "deletions", metadata: { kind: "comment-form", body: "Keep" } },
+        ],
+      },
       collapsedPaths: ["src/a.ts"],
       commentExports: [comment("src/a.ts")],
       fileCommentDrafts: { "src/a.ts": { body: "draft" } },
@@ -180,7 +186,7 @@ describe("ReviewSession", () => {
 
   test("saving, editing and deleting a note keeps the diff annotation and packet record in step", () => {
     const state = createReviewSession(first);
-    state.annotationsByFile["src/a.ts"] = [
+    state.inlineDrafts["src/a.ts"] = [
       {
         side: "additions",
         lineNumber: 1,
@@ -189,7 +195,7 @@ describe("ReviewSession", () => {
     ];
     const saved = saveReviewComment(state, { ...comment("src/a.ts"), scope: "line" });
     expect(saved.commentExports).toHaveLength(1);
-    expect(saved.annotationsByFile["src/a.ts"]).toEqual([
+    expect(reviewAnnotations(saved)["src/a.ts"]).toEqual([
       expect.objectContaining({
         lineNumber: 1,
         metadata: expect.objectContaining({ body: "Review this", kind: "comment" }),
@@ -200,30 +206,30 @@ describe("ReviewSession", () => {
       ...comment("src/b.ts"),
       scope: "line",
     });
-    expect(fromAccessibleView.annotationsByFile["src/b.ts"]?.[0]?.metadata.body).toBe(
+    expect(reviewAnnotations(fromAccessibleView)["src/b.ts"]?.[0]?.metadata.body).toBe(
       "Review this",
     );
 
     const fileNote = saveReviewComment(saved, { ...comment("src/b.ts"), scope: "file" });
-    expect(fileNote.annotationsByFile["src/b.ts"]).toBeUndefined();
+    expect(reviewAnnotations(fileNote)["src/b.ts"]).toBeUndefined();
     expect(fileNote.commentExports).toHaveLength(2);
 
     const edited = updateReviewComment(saved, { ...saved.commentExports[0]!, body: "Edited" });
     expect(edited.commentExports[0]?.body).toBe("Edited");
-    expect(edited.annotationsByFile["src/a.ts"]?.[0]?.metadata.body).toBe("Edited");
+    expect(reviewAnnotations(edited)["src/a.ts"]?.[0]?.metadata.body).toBe("Edited");
 
     const deleted = deleteReviewComment(edited, "src/a.ts");
     expect(deleted.commentExports).toEqual([]);
-    expect(deleted.annotationsByFile).toEqual({});
+    expect(reviewAnnotations(deleted)).toEqual({});
   });
 
   test("keeps a note's label through save, edit and reload; legacy notes stay unlabelled", () => {
     const state = createReviewSession(first);
-    state.annotationsByFile["src/a.ts"] = [
+    state.inlineDrafts["src/a.ts"] = [
       {
         side: "additions",
         lineNumber: 1,
-        metadata: { id: "src/a.ts", body: "draft", kind: "comment-form", previousBody: "old" },
+        metadata: { id: "src/a.ts", body: "draft", kind: "comment-form" },
       },
     ];
     const saved = saveReviewComment(state, {
@@ -231,21 +237,21 @@ describe("ReviewSession", () => {
       intent: "blocking",
       scope: "line",
     });
-    const metadata = saved.annotationsByFile["src/a.ts"]?.[0]?.metadata;
+    const metadata = reviewAnnotations(saved)["src/a.ts"]?.[0]?.metadata;
     expect(metadata).toMatchObject({ intent: "blocking", kind: "comment" });
-    expect(metadata?.previousIntent).toBeUndefined();
+    expect(metadata?.editing).toBeUndefined();
 
     const relabelled = updateReviewComment(saved, { ...saved.commentExports[0]!, intent: "nit" });
-    expect(relabelled.annotationsByFile["src/a.ts"]?.[0]?.metadata.intent).toBe("nit");
+    expect(reviewAnnotations(relabelled)["src/a.ts"]?.[0]?.metadata.intent).toBe("nit");
     const reloaded = parseReviewSession(serializeReviewSession(relabelled), first);
     expect(reloaded.commentExports[0]?.intent).toBe("nit");
-    expect(reloaded.annotationsByFile["src/a.ts"]?.[0]?.metadata.intent).toBe("nit");
+    expect(reviewAnnotations(reloaded)["src/a.ts"]?.[0]?.metadata.intent).toBe("nit");
 
     const unlabelled = updateReviewComment(saved, {
       ...saved.commentExports[0]!,
       intent: undefined,
     });
-    expect(unlabelled.annotationsByFile["src/a.ts"]?.[0]?.metadata.intent).toBeUndefined();
+    expect(reviewAnnotations(unlabelled)["src/a.ts"]?.[0]?.metadata.intent).toBeUndefined();
 
     const legacy = JSON.stringify({
       ...state,
@@ -254,7 +260,7 @@ describe("ReviewSession", () => {
           {
             side: "additions",
             lineNumber: 1,
-            metadata: { id: "x", body: "old", intent: "urgent", kind: "comment" },
+            metadata: { id: "src/a.ts", body: "old", intent: "urgent", kind: "comment" },
           },
         ],
       },
@@ -263,7 +269,37 @@ describe("ReviewSession", () => {
     });
     const parsed = parseReviewSession(legacy, first);
     expect(parsed.commentExports.map((item) => "intent" in item)).toEqual([false, false]);
-    expect(parsed.annotationsByFile["src/a.ts"]?.[0]?.metadata.intent).toBeUndefined();
+    expect(parsed.inlineDrafts).toEqual({});
+    expect(reviewAnnotations(parsed)["src/a.ts"]?.[0]?.metadata.body).toBe("Review this");
+    expect(reviewAnnotations(parsed)["src/a.ts"]?.[0]?.metadata.intent).toBeUndefined();
+  });
+
+  test("a draft survives a Notes edit and reload, then Cancel reveals the latest saved value", () => {
+    const original = { ...comment("src/a.ts"), scope: "line" as const, intent: "nit" as const };
+    const state = saveReviewComment(createReviewSession(first), original);
+    const draft = editInlineDrafts(state, original.filePath, (rows) =>
+      rows.map((row) => ({
+        ...row,
+        metadata: { ...row.metadata, kind: "comment-form", body: "typing" },
+      })),
+    );
+    const saved = updateReviewComment(draft, { ...original, body: "latest", intent: "blocking" });
+    const serialized = serializeReviewSession(saved);
+    expect(serialized.split('"latest"')).toHaveLength(2);
+    const restored = parseReviewSession(serialized, first);
+    expect(reviewAnnotations(restored)[original.filePath]?.[0]?.metadata).toMatchObject({
+      body: "typing",
+      intent: "nit",
+      editing: true,
+    });
+    expect(restored.commentExports[0]).toMatchObject({ body: "latest", intent: "blocking" });
+    const cancelled = editInlineDrafts(restored, original.filePath, () => []);
+    expect(reviewAnnotations(cancelled)[original.filePath]?.[0]?.metadata).toMatchObject({
+      body: "latest",
+      intent: "blocking",
+      kind: "comment",
+    });
+    expect(reviewAnnotations(deleteReviewComment(restored, original.id))).toEqual({});
   });
 
   test("retains unchanged progress and invalidates only changed files", () => {
@@ -296,11 +332,11 @@ describe("ReviewSession", () => {
   test("moves selected state, annotations, and anchors across a detected rename", () => {
     const state = createReviewSession(first);
     state.selectedPath = "src/a.ts";
-    state.annotationsByFile["src/a.ts"] = [
+    state.inlineDrafts["src/a.ts"] = [
       {
         side: "additions",
         lineNumber: 1,
-        metadata: { body: "rename", id: "rename", kind: "comment" },
+        metadata: { body: "rename", id: "rename", kind: "comment-form" },
       },
     ];
     state.commentExports = [comment("src/a.ts")];
@@ -311,7 +347,7 @@ describe("ReviewSession", () => {
       files: [{ path: "src/renamed.ts", prevPath: "src/a.ts", diffId: "renamed" }],
     });
     expect(next.selectedPath).toBe("src/renamed.ts");
-    expect(next.annotationsByFile["src/renamed.ts"]).toHaveLength(1);
+    expect(next.inlineDrafts["src/renamed.ts"]).toHaveLength(1);
     expect(next.commentExports[0]).toMatchObject({
       filePath: "src/renamed.ts",
       status: "stale",

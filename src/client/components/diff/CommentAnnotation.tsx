@@ -28,8 +28,7 @@ export const CommentAnnotationView = memo(function CommentAnnotationView({
 }) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
-  const { body, id, intent, kind, previousBody } = annotation.metadata;
-  const isEditing = previousBody !== undefined;
+  const { body, id, intent, kind, editing: isEditing = false } = annotation.metadata;
   const [draftBody, setDraftBody] = useState(body);
   const draftBodyRef = useRef(body);
   const previousKindRef = useRef(kind);
