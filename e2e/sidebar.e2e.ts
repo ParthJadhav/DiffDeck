@@ -149,6 +149,15 @@ test("notes get their own tab, grouped by file, and rows show note counts", asyn
   await expect(group.getByText("Check naming", { exact: true })).toBeVisible();
   await expect(notesTab).toContainText("1");
   await expect(page.getByRole("button", { name: "Copy 1 note for agent" })).toBeVisible();
+  const search = page.getByRole("searchbox", { name: "Search notes by text or file path" });
+  await search.fill("naming");
+  await group.getByRole("button", { name: "Edit note in src/app.ts" }).click();
+  await group.getByRole("textbox", { name: "Edit note for src/app.ts" }).fill("Check casing");
+  await group.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(search).toBeFocused();
+  await expect(page.getByText("No matching notes.")).toBeVisible();
+  await search.press("Escape");
+  await expect(group.getByText("Check casing", { exact: true })).toBeVisible();
 
   await page.getByRole("tab", { name: /^Files/ }).click();
   await expect(page.getByRole("button", { name: /^src\/app\.ts, .*1 note/ })).toBeVisible();
@@ -180,6 +189,14 @@ test("filtering Notes by label preserves the full handoff and recovers after rel
     if (!label) await expect(picker).toHaveCount(0);
   }
   const cards = page.locator("[data-note-id]");
+  const search = page.getByRole("searchbox", { name: "Search notes by text or file path" });
+  await search.fill("CHECK src/app");
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toContainText("Missing check");
+  await expect(picker.getByRole("option", { name: "Nit (0)" })).toBeDisabled();
+  await search.press("Escape");
+  await expect(search).toBeFocused();
+  await expect(cards).toHaveCount(3);
   await picker.selectOption("unlabelled");
   await expect(cards).toHaveCount(1);
   await expect(cards).toContainText("Legacy note");
@@ -188,6 +205,8 @@ test("filtering Notes by label preserves the full handoff and recovers after rel
   await expect(cards).toContainText("Missing check");
   const status = page.getByRole("group", { name: "Filter review notes" });
   await status.getByRole("button", { name: /Open.*1/ }).click();
+  await search.fill("src/app.ts missing");
+  await expect(cards).toHaveCount(1);
   await expect(page.getByRole("button", { name: "Copy 3 notes for agent" })).toBeVisible();
   await page.getByText("Preview exact packet", { exact: true }).click();
   const markdown = page.getByLabel("Exact markdown review packet");
@@ -195,12 +214,15 @@ test("filtering Notes by label preserves the full handoff and recovers after rel
     await expect(markdown).toContainText(body);
   }
   await page.keyboard.press("Escape");
+  await search.fill("");
   await cards.getByRole("button", { name: "Edit note in src/app.ts" }).click();
   await cards.getByRole("button", { name: "FYI" }).click();
   await cards.getByRole("button", { name: "Save", exact: true }).click();
   await expect(picker).toBeFocused();
   await expect(cards).toHaveCount(0);
+  await search.fill("absent");
   await page.getByRole("button", { name: "Clear note filters" }).click();
+  await expect(search).toHaveValue("");
   await expect(cards).toHaveCount(3);
   await expect(picker).toHaveValue("all");
   await expect(status.getByRole("button", { name: /All.*3/ })).toBeFocused();

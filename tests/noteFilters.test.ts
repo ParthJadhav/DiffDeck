@@ -33,3 +33,12 @@ test("unlabelled notes stay reachable and clearing the filters restores file and
     ["b.ts", [notes[2]]],
   ]);
 });
+
+test("search matches all words across the path and body before counting labels and statuses", () => {
+  const result = filterNotes(notes, "blocking", "open", "  CHECK   A.ts ");
+  expect(result.labels).toEqual({ all: 4, blocking: 2, nit: 1, fyi: 0, unlabelled: 1 });
+  expect(result.counts).toEqual({ all: 2, open: 2, resolved: 0, stale: 0 });
+  expect(result.groups).toEqual([["a.ts", [notes[0], notes[3]]]]);
+  expect(filterNotes(notes, "all", "all", "b.ts a.ts").groups).toEqual([]);
+  expect(filterNotes(notes, "all", "all", "  ")).toEqual(filterNotes(notes, "all", "all"));
+});

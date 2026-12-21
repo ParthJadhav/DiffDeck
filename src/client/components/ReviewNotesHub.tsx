@@ -1,5 +1,5 @@
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { CornerDownRight, Edit3, MessageSquarePlus, RotateCcw, Trash2 } from "lucide-react";
+import { CornerDownRight, Edit3, MessageSquarePlus, RotateCcw, Search, Trash2 } from "lucide-react";
 import type { NoteDraft } from "../lib/reviewSession.js";
 import { filterNotes, type LabelFilter, type NoteFilter } from "../lib/noteFilters.js";
 import type { CommentExportRecord } from "../lib/commentExport.js";
@@ -46,6 +46,9 @@ export function ReviewNotesHub({
   onJump: (comment: CommentExportRecord) => void;
   onUpdate: (comment: CommentExportRecord) => void;
 }) {
+  const [query, setQuery] = useState("");
+  const search = useRef<HTMLInputElement>(null);
+  const searching = query.trim().length > 0;
   const [label, setLabel] = useState<LabelFilter>("all");
   const labelSelect = useRef<HTMLSelectElement>(null);
   const allStatuses = useRef<HTMLButtonElement>(null);
@@ -57,12 +60,14 @@ export function ReviewNotesHub({
     const id = pendingFocus.current;
     pendingFocus.current = null;
     const card = document.querySelector<HTMLElement>(`[data-note-id="${CSS.escape(id)}"]`);
-    // Changing a label can move this note out of the filtered list.
-    (card ?? labelSelect.current)?.focus({ preventScroll: true });
-  }, [editing]);
+    // A saved edit can remove a note from the search or label results.
+    (card ?? (searching ? search.current : labelSelect.current) ?? allStatuses.current)?.focus({
+      preventScroll: true,
+    });
+  }, [editing, searching]);
   const { labels, counts, groups } = useMemo(
-    () => filterNotes(comments, label, filter),
-    [comments, label, filter],
+    () => filterNotes(comments, label, filter, query),
+    [comments, label, filter, query],
   );
 
   // Leaving the editor returns focus to the note card, so the reviewer's place
@@ -97,8 +102,32 @@ export function ReviewNotesHub({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      {(label !== "all" || labels.unlabelled < labels.all) && (
+    <div className="flex h-full min-h-0 flex-col overflow-y-auto">
+      <label className="app-file-search mx-2 mt-2 flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12px] text-muted-foreground">
+        <Search aria-hidden="true" className="size-3.5 shrink-0" />
+        <input
+          ref={search}
+          type="search"
+          aria-label="Search notes by text or file path"
+          placeholder="Search notes or paths"
+          autoComplete="off"
+          spellCheck={false}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.key !== "Escape") return;
+            event.preventDefault();
+            if (query) setQuery("");
+            else event.currentTarget.blur();
+          }}
+          className="min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground"
+        />
+        <span role="status" className="shrink-0 text-[11px] tabular-nums">
+          {counts[filter]} of {comments.length}
+          <span className="sr-only"> notes</span>
+        </span>
+      </label>
+      {(label !== "all" || comments.some((comment) => comment.intent)) && (
         <div className="flex shrink-0 items-center gap-2 px-2 pt-2 text-[11.5px]">
           <select
             ref={labelSelect}
@@ -113,9 +142,6 @@ export function ReviewNotesHub({
               </option>
             ))}
           </select>
-          <span role="status" className="shrink-0 tabular-nums text-muted-foreground">
-            {counts[filter]} of {comments.length} notes
-          </span>
         </div>
       )}
       <div className="flex h-10 shrink-0 items-center px-2">
@@ -140,14 +166,14 @@ export function ReviewNotesHub({
           ))}
         </div>
       </div>
-      {label !== "all" ? (
+      {searching || label !== "all" || filter !== "all" ? (
         <p className="shrink-0 px-3 pb-2 text-[11px] text-muted-foreground">
           Handoff includes all notes.
         </p>
       ) : header != null ? (
         <div className="shrink-0 px-2 pb-2">{header}</div>
       ) : null}
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2">
+      <div className="min-h-28 flex-1 overflow-y-auto overscroll-contain px-2 pb-2">
         {groups.length === 0 ? (
           <div className="px-2 py-6 text-center text-[11.5px] text-muted-foreground">
             <p>No matching notes.</p>
@@ -155,6 +181,7 @@ export function ReviewNotesHub({
               size="xs"
               variant="ghost"
               onClick={() => {
+                setQuery("");
                 setLabel("all");
                 setFilter("all");
                 allStatuses.current?.focus();
