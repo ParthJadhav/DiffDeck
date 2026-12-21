@@ -4,14 +4,16 @@ import type { ReviewCommentStatus } from "./reviewSession.js";
 export type NoteFilter = "all" | ReviewCommentStatus;
 export type LabelFilter = "all" | NoteIntent | "unlabelled";
 
-/** Labels cover the full review. The status tabs count notes within the chosen label. */
+/** Search first, then count labels across matches and statuses within the chosen label. */
 export function filterNotes(
   comments: readonly CommentExportRecord[],
   label: LabelFilter,
   filter: NoteFilter,
+  query = "",
 ) {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const labels: Record<LabelFilter, number> = {
-    all: comments.length,
+    all: 0,
     blocking: 0,
     nit: 0,
     fyi: 0,
@@ -20,6 +22,11 @@ export function filterNotes(
   const counts: Record<NoteFilter, number> = { all: 0, open: 0, resolved: 0, stale: 0 };
   const byFile = new Map<string, CommentExportRecord[]>();
   for (const comment of comments) {
+    if (terms.length > 0) {
+      const text = `${comment.filePath} ${comment.body}`.toLowerCase();
+      if (!terms.every((term) => text.includes(term))) continue;
+    }
+    labels.all++;
     const intent = comment.intent ?? "unlabelled";
     labels[intent]++;
     if (label !== "all" && intent !== label) continue;

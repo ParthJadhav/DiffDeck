@@ -181,6 +181,13 @@ test("notes reconcile to stale and resolved states and the re-review summary cle
     const summary = page.getByRole("region", { name: "Re-review summary" });
     await expect(summary).toBeVisible();
     await expect(summary).toContainText("1 stale · 1 resolved");
+    const search = page.getByRole("searchbox", { name: "Search notes by text or file path" });
+    await search.fill("note.txt");
+    await expect(summary).toBeHidden();
+    await expect(page.locator("[data-note-id]")).toHaveCount(1);
+    await expect(page.locator("[data-note-id]")).toContainText("Track alpha");
+    await search.press("Escape");
+    await expect(summary).toBeVisible();
 
     await page.getByRole("button", { name: "Reopen note in note.txt" }).click();
     await expect(summary).toContainText("0 stale · 1 resolved");

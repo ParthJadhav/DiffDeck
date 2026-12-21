@@ -18,6 +18,8 @@ All notable changes to DiffDeck. Versions follow [Semantic Versioning](https://s
   Unlabelled and earlier notes are unchanged.
 - **Filter Notes by label.** Combine Blocking, Nit, FYI or Unlabelled with the status buttons.
   Filtering changes only the list. The review packet still includes every note.
+- **Search Notes.** Find words across note text and file paths, then narrow matches by label
+  and status. Escape clears the search.
 
 ## [0.9.0] — 2026-11-08
 

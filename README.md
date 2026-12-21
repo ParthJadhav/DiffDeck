@@ -119,7 +119,9 @@ for edit, delete, reopen, and source jumps. Any note, including file-level and a
 notes, can optionally be labelled Blocking, Nit, or FYI so the agent knows which notes must be
 fixed. Edit or clear a label in Notes. Once a note has a label, choose a label in the Notes tab
 and use the status buttons to narrow the list further. For example, choose Blocking and Open to
-find outstanding blockers. The handoff still includes every note and its label.
+find outstanding blockers. Search the note text and file paths together. For example, `src/ retry`
+finds notes under `src/` that mention retry. Escape clears the search without changing the filters.
+The handoff still includes every note and its label.
 
 After the diff changes, a review summary is left out
 of the packet until you keep or edit it. Before handoff, expand Preview exact packet to
