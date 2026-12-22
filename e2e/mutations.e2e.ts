@@ -131,6 +131,45 @@ test("watch events offer manual refresh and honor the auto-refresh setting", asy
   }
 });
 
+test("a change made while the watch connection is down is noticed on reconnect", async ({
+  page,
+}) => {
+  const fixture = createRepo({ "watch.txt": "one\ntwo\n" }, { "watch.txt": "one\ntwo changed\n" });
+  const server = await launchDiffdeck(fixture.repo, ["--watch", "--watch-interval", "100"]);
+  try {
+    // Hold the first connection back until the repository has already changed.
+    let connections = 0;
+    await page.route("**/api/events", async (route) => {
+      connections += 1;
+      if (connections === 1) {
+        writeRepoFile(fixture.repo, "watch.txt", "one\ntwo changed\nmissed\n");
+        await expect
+          .poll(async () =>
+            JSON.stringify(await (await fetch(`${server.baseURL}/api/session`)).json()),
+          )
+          .toContain('"additions":2');
+      }
+      await route.continue();
+    });
+    await page.goto(`${server.baseURL}/?file=watch.txt`);
+    await expect(page.getByText("Repository changes detected")).toBeVisible();
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(page.locator('[data-file-path="watch.txt"]').getByText("missed")).toBeVisible();
+
+    // Changing how updates are handled must not drop the connection.
+    await page.keyboard.press("s");
+    await page.getByRole("checkbox", { name: "Auto refresh" }).check();
+    await page.keyboard.press("Escape");
+    writeRepoFile(fixture.repo, "watch.txt", "one\ntwo changed\nautomatic\n");
+    await expect(page.locator('[data-file-path="watch.txt"]').getByText("automatic")).toBeVisible();
+    expect(connections).toBe(1);
+  } finally {
+    await page.goto("about:blank");
+    await server.stop();
+    fixture.cleanup();
+  }
+});
+
 test("notes reconcile to stale and resolved states and the re-review summary clears them", async ({
   diagnostics,
   page,

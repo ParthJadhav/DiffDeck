@@ -141,7 +141,12 @@ function useDiffDeckSessionModel({
     false,
   );
   const [autoRefresh, setAutoRefresh] = useLocalStorage("diffdeck.settings.autoRefresh", false);
-  useWatchEvents(session.capabilities?.watch === true, reload, autoRefresh);
+  useWatchEvents({
+    autoRefresh,
+    enabled: session.capabilities?.watch === true,
+    onReload: reload,
+    snapshotId: session.snapshotId,
+  });
   const sessionFilesByPath = useMemo(
     () => new Map(session.files.map((file) => [file.path, file])),
     [session],
