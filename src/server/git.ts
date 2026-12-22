@@ -5,6 +5,14 @@ import type { GitStatus } from "@pierre/trees";
 import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { join, relative } from "node:path";
 import { execFile, spawnSync } from "node:child_process";
+import {
+  hasOption,
+  hasRevision,
+  headDiffArgs,
+  optionsOf,
+  rootDiffArgs,
+  withoutDiffFilter,
+} from "./pathspecs.js";
 import { DiffdeckError } from "./errors.js";
 import type { DiffBuildOptions, DiffSession } from "./types.js";
 import type { DiffFileSummary, DiffWhitespaceMode } from "./protocol.js";
@@ -133,18 +141,25 @@ const whitespaceFlags: Record<DiffWhitespaceMode, string[]> = {
  * as tabs and newlines; those headers are normalized before processPatch.
  * Explicit prefixes keep repository/global diff.srcPrefix, diff.dstPrefix and
  * diff.noprefix settings from changing the header format that the normalizer
- * and `git apply` consume.
+ * and `git apply` consume. diff.suppressBlankEmpty drops the leading space of
+ * blank context lines and diff.relative shortens paths; neither can be parsed.
  */
 function gitDiffArgs(
   diffArgs: readonly string[],
   whitespaceMode: DiffWhitespaceMode = "normal",
 ): string[] {
+  // -R swaps the prefixes along with the sides; the parser expects a/ first.
+  const reversed = hasOption(diffArgs, "-R");
   return [
     "-c",
     "core.quotePath=false",
+    "-c",
+    "diff.suppressBlankEmpty=false",
+    "-c",
+    "diff.relative=false",
     "diff",
-    "--src-prefix=a/",
-    "--dst-prefix=b/",
+    `--src-prefix=${reversed ? "b/" : "a/"}`,
+    `--dst-prefix=${reversed ? "a/" : "b/"}`,
     "--find-renames",
     "--submodule=diff",
     "--binary",
@@ -629,12 +644,16 @@ function hasMergeConflictMarkers(contents: string): boolean {
   );
 }
 
-function readWorktreeFile(repoRoot: string, path: string): string | null {
+function readWorktreeFile(
+  repoRoot: string,
+  path: string,
+  encoding: "utf8" | "latin1" = "utf8",
+): string | null {
   const absolutePath = join(repoRoot, path);
   if (!existsSync(absolutePath)) return null;
   try {
-    if (lstatSync(absolutePath).isSymbolicLink()) return readlinkSync(absolutePath, "utf8");
-    return readFileSync(absolutePath, "utf8");
+    if (lstatSync(absolutePath).isSymbolicLink()) return readlinkSync(absolutePath, encoding);
+    return readFileSync(absolutePath, encoding);
   } catch {
     return null;
   }
@@ -674,6 +693,7 @@ function stripCombinedDiffFiles(rawDiff: string): string {
         return false;
       }
       if (line.startsWith(DIFF_GIT_PREFIX)) skippingCombinedFile = false;
+      if (line.startsWith("* Unmerged path ")) return false;
       return !skippingCombinedFile;
     })
     .join("");
@@ -743,12 +763,67 @@ function hydrateFileDiff(
   }
 }
 
-function getUnmergedPaths(repoRoot: string): string[] {
-  const output = tryGit(repoRoot, ["diff", "--name-only", "--diff-filter=U"]) ?? "";
-  return output.split(/\r?\n/).flatMap((path) => {
-    const trimmed = path.trim();
-    return trimmed.length === 0 ? [] : [trimmed];
+function getComparison(diffArgs: readonly string[]): "cached" | "revision" | "worktree" {
+  if (hasOption(diffArgs, "--cached") || hasOption(diffArgs, "--staged")) return "cached";
+  return hasRevision(diffArgs) ? "revision" : "worktree";
+}
+
+/** Paths Git still records as conflicted, within the scope the reviewer asked for. */
+function getUnmergedPaths(repoRoot: string, diffArgs: readonly string[]): string[] {
+  const options = optionsOf(diffArgs);
+  const output = tryGit(repoRoot, [
+    "-c",
+    "diff.relative=false",
+    "diff",
+    ...withoutDiffFilter(options),
+    "--name-only",
+    "-z",
+    "--diff-filter=U",
+    ...diffArgs.slice(options.length),
+  ]);
+  return output?.split("\0").filter((path) => path.length > 0) ?? [];
+}
+
+/**
+ * Git prints conflicted files as a combined diff, or only as "Unmerged path".
+ * Once the markers are gone nothing else shows the file until it is staged, so
+ * review it against HEAD, like any other change. Options such as --theirs
+ * already give these files an ordinary patch, which wins.
+ */
+function findResolvedConflicts(
+  repoRoot: string,
+  unmergedPaths: readonly string[],
+  shownDiff: string,
+): string[] {
+  if (unmergedPaths.length === 0) return [];
+  const shown = new Set(describeRawDiffFiles(shownDiff).map((file) => file.newPath));
+  return unmergedPaths.filter((path) => {
+    if (shown.has(path)) return false;
+    const contents = readWorktreeFile(repoRoot, path);
+    return contents == null || !hasMergeConflictMarkers(contents);
   });
+}
+
+/** Git prints the same combined diff for every resolution, so watching needs the files too. */
+export function resolvedConflictsChanged(repoRoot: string, session: DiffSession): boolean {
+  return [...session.headPaths].some(
+    ([path, contents]) => readWorktreeFile(repoRoot, path, "latin1") !== contents,
+  );
+}
+
+function getHeadDiff(
+  repoRoot: string,
+  diffArgs: readonly string[],
+  paths: readonly string[],
+  whitespaceMode: DiffWhitespaceMode | undefined,
+): string {
+  if (paths.length === 0) return "";
+  return (
+    tryGit(repoRoot, [
+      "--literal-pathspecs",
+      ...gitDiffArgs([...headDiffArgs(diffArgs), "--", ...paths], whitespaceMode),
+    ]) ?? ""
+  );
 }
 
 function createSummary(fileDiff: FileDiffMetadata): DiffFileSummary {
@@ -808,11 +883,12 @@ export function buildDiffSession(
   diffArgs: string[],
   options?: DiffBuildOptions,
 ): DiffSession {
+  const args = rootDiffArgs(repoRoot, currentDirectory, diffArgs);
   return buildDiffSessionFromRawDiff(
     repoRoot,
     currentDirectory,
-    diffArgs,
-    getRawDiff(repoRoot, diffArgs, options?.whitespaceMode),
+    args,
+    getRawDiff(repoRoot, args, options?.whitespaceMode),
     options,
   );
 }
@@ -837,7 +913,16 @@ export function buildDiffSessionFromRawDiff(
   const currentDirectoryDisplay =
     relativeDirectory.length === 0 || relativeDirectory.startsWith("..") ? "." : relativeDirectory;
 
-  const parseableRawDiff = stripCombinedDiffFiles(rawDiff);
+  const unmergedPaths = getUnmergedPaths(repoRoot, diffArgs);
+  // Reviews of the index have no resolution to show yet, and Git already
+  // prints ordinary patches when it compares the worktree with a revision.
+  const comparesWithIndex = getComparison(diffArgs) === "worktree";
+  const shownDiff = stripCombinedDiffFiles(rawDiff);
+  const headPaths = comparesWithIndex
+    ? findResolvedConflicts(repoRoot, unmergedPaths, shownDiff)
+    : [];
+  const parseableRawDiff =
+    shownDiff + getHeadDiff(repoRoot, diffArgs, headPaths, options?.whitespaceMode);
   if (parseableRawDiff.trim().length > 0) {
     const normalizedDiff = normalizeRawGitDiffForParser(parseableRawDiff);
     logRawDiffContext(logger, parseableRawDiff, normalizedDiff);
@@ -908,9 +993,24 @@ export function buildDiffSessionFromRawDiff(
     }
   }
 
-  for (const path of getUnmergedPaths(repoRoot)) {
+  for (const path of unmergedPaths) {
     const contents = readWorktreeFile(repoRoot, path);
-    if (contents == null || !hasMergeConflictMarkers(contents)) continue;
+    if (contents == null || !hasMergeConflictMarkers(contents)) {
+      // No patch to show, yet Git still needs a decision about this file.
+      if (!files.some((file) => file.path === path)) {
+        files.push({
+          path,
+          diffId: buildCacheKey("unmerged", path, contents ?? ""),
+          changeType: "change",
+          gitStatus: "modified",
+          additions: 0,
+          deletions: 0,
+          hasMergeConflicts: true,
+          isUndecidedConflict: true,
+        });
+      }
+      continue;
+    }
     unresolvedFiles.set(path, contents);
     if (files.some((file) => file.path === path)) {
       for (const file of files) {
@@ -941,6 +1041,8 @@ export function buildDiffSessionFromRawDiff(
     currentDirectory: currentDirectoryDisplay,
     diffArgs,
     files,
+    // latin1 keeps every byte, so two versions of an image never look the same.
+    headPaths: new Map(headPaths.map((path) => [path, readWorktreeFile(repoRoot, path, "latin1")])),
     commits,
     fileDiffs,
     unresolvedFiles,

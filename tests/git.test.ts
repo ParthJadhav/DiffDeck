@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { processPatch } from "@pierre/diffs";
-import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -12,6 +12,8 @@ import {
   getRawDiffAsync,
   resolveRepoRoot,
 } from "../src/server/git.js";
+import { headDiffArgs, rootDiffArgs } from "../src/server/pathspecs.js";
+import { readImageSide } from "../src/server/repositoryActions.js";
 
 const tempRepos: string[] = [];
 
@@ -249,6 +251,216 @@ describe("buildDiffSession", () => {
     expect(session.files.some((file) => file.path.startsWith(".diffdeck-parser-path/"))).toBe(
       false,
     );
+  });
+
+  test("keeps conflicted files in the review after their markers are gone", () => {
+    const repo = mkdtempSync(join(tmpdir(), "diffdeck-resolved-"));
+    tempRepos.push(repo);
+    const write = (path: string, contents: string) => writeFileSync(join(repo, path), contents);
+    const paths = ["resolved.txt", "café.txt", "deleted-by-them.txt"];
+    runGit(repo, ["init", "-q", "-b", "main"]);
+    runGit(repo, ["config", "user.email", "test@example.com"]);
+    runGit(repo, ["config", "user.name", "Test"]);
+    for (const path of paths) write(path, "base\n");
+    write("a-normal.txt", "before\n");
+    runGit(repo, ["add", "."]);
+    runGit(repo, ["commit", "-qm", "base"]);
+    runGit(repo, ["checkout", "-qb", "incoming"]);
+    write("resolved.txt", "incoming\n");
+    write("café.txt", "incoming\n");
+    runGit(repo, ["rm", "-q", "deleted-by-them.txt"]);
+    runGit(repo, ["commit", "-qam", "incoming"]);
+    runGit(repo, ["checkout", "-q", "main"]);
+    for (const path of paths) write(path, "current\n");
+    runGit(repo, ["commit", "-qam", "current"]);
+    spawnSync("git", ["-C", repo, "merge", "incoming"], { encoding: "utf8" });
+    write("resolved.txt", "current\nand incoming\n");
+    write("a-normal.txt", "after\n");
+
+    const session = buildDiffSession(repo, repo, []);
+    const file = (path: string) => session.files.find((entry) => entry.path === path);
+    expect(session.files).toHaveLength(4);
+    expect(file("resolved.txt")).toMatchObject({ additions: 1, deletions: 0 });
+    expect(file("resolved.txt")?.hasMergeConflicts).toBeUndefined();
+    expect(session.fileDiffs.has("resolved.txt")).toBe(true);
+    expect(file("café.txt")).toMatchObject({ hasMergeConflicts: true });
+    expect(session.unresolvedFiles.get("café.txt")).toContain("<<<<<<<");
+    expect(file("deleted-by-them.txt")).toMatchObject({ isUndecidedConflict: true });
+
+    // --theirs already prints an ordinary patch for these files.
+    const theirs = buildDiffSession(repo, repo, ["--theirs"]);
+    expect(theirs.files.filter((f) => f.path === "resolved.txt")).toHaveLength(1);
+    expect(theirs.fileDiffs.get("resolved.txt")?.deletionLines.join("")).toBe("incoming\n");
+
+    // The reviewer's other options still apply.
+    expect(
+      buildDiffSession(repo, repo, ["-R"]).files.find((f) => f.path === "resolved.txt"),
+    ).toMatchObject({ additions: 0, deletions: 1 });
+
+    // An option's separate value is not a revision to compare with.
+    expect(
+      buildDiffSession(repo, repo, ["--diff-algorithm", "histogram"]).files.find(
+        (f) => f.path === "resolved.txt",
+      ),
+    ).toMatchObject({ additions: 1, deletions: 0 });
+
+    expect(headDiffArgs(["-S", "--ours", "--ours"])).toEqual(["-S", "--ours", "HEAD"]);
+
+    expect(buildDiffSession(repo, repo, ["café.txt"]).files).toMatchObject([
+      { path: "café.txt", hasMergeConflicts: true },
+    ]);
+
+    // A commit range and a pathspec do not cover the working tree's conflicts.
+    expect(buildDiffSession(repo, repo, ["main~1", "main"]).files.map((f) => f.path)).not.toContain(
+      "a-normal.txt",
+    );
+    expect(buildDiffSession(repo, repo, ["--", "a-normal.txt"]).files).toHaveLength(1);
+    // The index holds no resolution yet, so a staged review must not show the working copy.
+    const staged = buildDiffSession(repo, repo, ["--cached"]);
+    expect(staged.files.find((f) => f.path === "resolved.txt")).toMatchObject({
+      additions: 0,
+      isUndecidedConflict: true,
+    });
+  });
+
+  test("does not report conflicts when the reviewer's filter hides every change", () => {
+    const repo = mkdtempSync(join(tmpdir(), "diffdeck-filter-"));
+    tempRepos.push(repo);
+    const write = (path: string, contents: string) => writeFileSync(join(repo, path), contents);
+    runGit(repo, ["init", "-q", "-b", "main"]);
+    runGit(repo, ["config", "user.email", "test@example.com"]);
+    runGit(repo, ["config", "user.name", "Test"]);
+    write("a.txt", "one two\n");
+    runGit(repo, ["add", "."]);
+    runGit(repo, ["commit", "-qm", "base"]);
+    write("a.txt", "one  two\n");
+
+    for (const filter of [["--diff-filter=M"], ["--diff-filter", "M"]]) {
+      expect(buildDiffSession(repo, repo, filter, { whitespaceMode: "ignore-all" }).files).toEqual(
+        [],
+      );
+    }
+  });
+
+  test("resolves pathspecs from the folder the command ran in", async () => {
+    const repo = await createRepoWithModifiedFile("src/a.ts");
+    const folder = join(repo, "src");
+    const paths = (args: string[]) => buildDiffSession(repo, folder, args).files.map((f) => f.path);
+    expect(paths(["--", "a.ts"])).toEqual(["src/a.ts"]);
+    expect(paths(["--", "src/a.ts"])).toEqual([]);
+    expect(paths([])).toEqual(["src/a.ts"]);
+  });
+
+  test("rewrites pathspecs so that Git selects the same files from the root", () => {
+    const repo = mkdtempSync(join(tmpdir(), "diffdeck-pathspecs-"));
+    tempRepos.push(repo);
+    runGit(repo, ["init", "-q", "-b", "main"]);
+    const files = ["a.txt", "lib/d.txt", "app/i/a.txt"];
+    for (const folder of ["src", "app/[id]"]) {
+      files.push(`${folder}/a.txt`, `${folder}/b.txt`, `${folder}/in/c.txt`);
+    }
+    for (const file of files) {
+      mkdirSync(dirname(join(repo, file)), { recursive: true });
+      writeFileSync(join(repo, file), "base\n");
+    }
+    runGit(repo, ["add", "."]);
+    runGit(repo, ["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qm", "base"]);
+    for (const file of files) writeFileSync(join(repo, file), "changed\n");
+
+    const forms = [
+      ["--", "a.txt"],
+      ["--", "."],
+      ["--", "../a.txt", "in/"],
+      ["--", "*.txt"],
+      ["--", ":!a.txt"],
+      ["--", ":^in"],
+      ["--", ":/a.txt"],
+      ["--", ":(top)lib"],
+      ["--", ":(exclude)in"],
+      ["--", ":(top,exclude)src"],
+      ["--", ":(glob)*.txt"],
+      ["--", ":(glob)*.txt", ":!b.txt"],
+      ["--", join(repo, "lib")],
+      ["a.txt"],
+      ["HEAD", "in"],
+      ["HEAD", "a.txt", "b.txt"],
+      ["HEAD"],
+      [],
+    ];
+    const names = (directory: string, args: string[]) =>
+      runGit(directory, ["diff", "--name-only", ...args]);
+    for (const folder of ["src", "app/[id]"]) {
+      const directory = join(repo, folder);
+      for (const args of forms) {
+        const rewritten = rootDiffArgs(repo, directory, args);
+        expect({ args, files: names(repo, rewritten) }).toEqual({
+          args,
+          files: names(directory, args),
+        });
+      }
+    }
+    expect(rootDiffArgs(repo, repo, ["--", "a.txt"])).toEqual(["--", "a.txt"]);
+    // Only the reviewer's own path ignores case, not the folder in front of it.
+    expect(rootDiffArgs(repo, join(repo, "src"), ["--", ":(icase)a.txt"])).toEqual([
+      "--",
+      ":(icase,prefix:4)src/a.txt",
+    ]);
+    expect(rootDiffArgs(repo, join(repo, "日本語[id]"), ["--", "a.txt"])).toEqual([
+      "--",
+      ":(prefix:14)日本語[id]/a.txt",
+    ]);
+    expect(rootDiffArgs(repo, join(repo, "src"), ["--", ":(icase)../src/a.txt"])).toEqual([
+      "--",
+      ":(icase)src/a.txt",
+    ]);
+    // Paths given without "--" are told apart from revisions, at the root as well.
+    expect(rootDiffArgs(repo, repo, ["HEAD", "a.txt"])).toEqual(["HEAD", "--", "a.txt"]);
+    expect(rootDiffArgs(repo, join(repo, "src"), ["*.txt"])).toEqual(["--", "src/*.txt"]);
+    // "a.txt" is the value of -O here, not a path to review.
+    expect(rootDiffArgs(repo, join(repo, "src"), ["-O", "a.txt"])).toEqual(["-O", "a.txt"]);
+    // -R is the text being searched for here, not a reversed diff.
+    writeFileSync(join(repo, "a.txt"), "-R\n");
+    expect(buildDiffSession(repo, repo, ["-S", "-R"]).files.map((file) => file.path)).toEqual([
+      "a.txt",
+    ]);
+  });
+
+  test("shows both sides of a conflicted image that has been replaced", () => {
+    const repo = mkdtempSync(join(tmpdir(), "diffdeck-conflict-image-"));
+    tempRepos.push(repo);
+    const image = (label: string) =>
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, ...Buffer.from(label)]);
+    const commit = (label: string) => {
+      writeFileSync(join(repo, "logo.png"), image(label));
+      runGit(repo, ["add", "."]);
+      runGit(repo, ["commit", "-qm", label]);
+    };
+    runGit(repo, ["init", "-q", "-b", "main"]);
+    runGit(repo, ["config", "user.email", "test@example.com"]);
+    runGit(repo, ["config", "user.name", "Test"]);
+    commit("base");
+    runGit(repo, ["checkout", "-qb", "incoming"]);
+    commit("incoming");
+    runGit(repo, ["checkout", "-q", "main"]);
+    commit("current");
+    spawnSync("git", ["-C", repo, "merge", "incoming"], { encoding: "utf8" });
+    writeFileSync(join(repo, "logo.png"), image("combined"));
+
+    const session = buildDiffSession(repo, repo, []);
+    expect(session.files).toMatchObject([{ path: "logo.png", isBinary: true }]);
+    expect(readImageSide(session, "normal", "logo.png", "old")).toEqual(image("current"));
+    expect(readImageSide(session, "normal", "logo.png", "new")).toEqual(image("combined"));
+  });
+
+  test("parses diffs whatever the reviewer's Git output settings are", async () => {
+    const repo = await createRepoWithModifiedFile("src/a.ts");
+    writeFileSync(join(repo, "src/a.ts"), "one\n\ntwo\n\nthree\n");
+    runGit(repo, ["commit", "-qam", "blank lines"]);
+    writeFileSync(join(repo, "src/a.ts"), "one\n\nTWO\n\nthree\n");
+    runGit(repo, ["config", "diff.suppressBlankEmpty", "true"]);
+    runGit(repo, ["config", "diff.relative", "true"]);
+    const [file] = buildDiffSession(repo, join(repo, "src"), []).files;
+    expect(file).toMatchObject({ path: "src/a.ts", additions: 1, deletions: 1 });
   });
 
   test("classifies binary changes and unresolved merge conflicts", () => {

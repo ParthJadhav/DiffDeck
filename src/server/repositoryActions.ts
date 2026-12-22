@@ -8,6 +8,7 @@ import {
   type ImageSideName,
   type WriteAction,
 } from "./protocol.js";
+import { headDiffArgs } from "./pathspecs.js";
 import type { DiffSession } from "./types.js";
 
 type WriteDiffMode = "worktree" | "cached" | "readonly";
@@ -133,6 +134,9 @@ type ParsedPatch = {
 // Lines keep their "\r": a CRLF file's patch must carry it for `git apply`
 // to match context and to write the added lines byte for byte.
 function parsePatch(diff: string): ParsedPatch {
+  if (/^diff --(?:cc|combined) /m.test(diff)) {
+    throw new Error("Git still lists this file as conflicted. Stage the whole file to resolve it.");
+  }
   const lines = diff.split("\n");
   if (lines.at(-1) === "") lines.pop();
   if (lines.filter((line) => line.startsWith("diff --git ")).length > 1) {
@@ -201,7 +205,10 @@ export function readImageSide(
 ): Buffer | null {
   let diff: string;
   try {
-    diff = getFileDiff(session.repoRoot, session.diffArgs, path, whitespaceMode);
+    const diffArgs = session.headPaths.has(path)
+      ? headDiffArgs(session.diffArgs)
+      : session.diffArgs;
+    diff = getFileDiff(session.repoRoot, diffArgs, path, whitespaceMode);
   } catch {
     return null;
   }

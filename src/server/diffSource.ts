@@ -1,4 +1,10 @@
-import { buildDiffSessionFromRawDiff, getRawDiff, getRawDiffAsync } from "./git.js";
+import {
+  buildDiffSessionFromRawDiff,
+  getRawDiff,
+  getRawDiffAsync,
+  resolvedConflictsChanged,
+} from "./git.js";
+import { rootDiffArgs } from "./pathspecs.js";
 import type { DiffWhitespaceMode } from "./protocol.js";
 import type { DiffSession } from "./types.js";
 
@@ -26,13 +32,17 @@ interface GitDiffSourceOptions {
 export function createGitDiffSource({
   repoRoot,
   currentDirectory,
-  diffArgs,
+  diffArgs: requestedArgs,
   debug,
 }: GitDiffSourceOptions): DiffSource {
+  const diffArgs = rootDiffArgs(repoRoot, currentDirectory, requestedArgs);
   let whitespaceMode: DiffWhitespaceMode = "normal";
   let generation = 0;
-  const build = (rawDiff: string) =>
-    buildDiffSessionFromRawDiff(repoRoot, currentDirectory, diffArgs, rawDiff, { debug });
+  const build = (rawDiff: string, mode = whitespaceMode) =>
+    buildDiffSessionFromRawDiff(repoRoot, currentDirectory, diffArgs, rawDiff, {
+      debug,
+      whitespaceMode: mode,
+    });
   let session = build(getRawDiff(repoRoot, diffArgs, whitespaceMode));
   const install = (next: DiffSession) => {
     generation += 1;
@@ -45,14 +55,15 @@ export function createGitDiffSource({
     whitespaceMode: () => whitespaceMode,
     refresh: () => install(build(getRawDiff(repoRoot, diffArgs, whitespaceMode))),
     setWhitespaceMode: (mode) => {
-      const next = build(getRawDiff(repoRoot, diffArgs, mode));
+      const next = build(getRawDiff(repoRoot, diffArgs, mode), mode);
       whitespaceMode = mode;
       return install(next);
     },
     poll: async () => {
       const started = generation;
       const rawDiff = await getRawDiffAsync(repoRoot, diffArgs, whitespaceMode);
-      if (generation !== started || rawDiff === session.rawDiff) return null;
+      if (generation !== started) return null;
+      if (rawDiff === session.rawDiff && !resolvedConflictsChanged(repoRoot, session)) return null;
       const previousSnapshotId = session.snapshotId;
       const next = install(build(rawDiff));
       return next.snapshotId === previousSnapshotId ? null : next;

@@ -512,7 +512,7 @@ function useFileDiffSectionModel({
   );
 
   useEffect(() => {
-    if (file.hasMergeConflicts !== true) {
+    if (file.hasMergeConflicts !== true || file.isUndecidedConflict === true) {
       dispatchUnresolvedState(idleUnresolvedFileState);
       return;
     }
@@ -535,7 +535,7 @@ function useFileDiffSectionModel({
     return () => {
       cancelled = true;
     };
-  }, [file.hasMergeConflicts, file.path, sessionRevision]);
+  }, [file.hasMergeConflicts, file.isUndecidedConflict, file.path, sessionRevision]);
 
   const filePath = file.path;
 
@@ -756,6 +756,20 @@ function FileDiffSectionView({
   unresolvedState,
   viewed,
 }: ReturnType<typeof useFileDiffSectionModel>) {
+  if (file.isUndecidedConflict === true) {
+    return (
+      <>
+        {renderHeader({ name: file.path, hunks: [] } as unknown as FileDiffMetadata)}
+        {collapsed ? null : (
+          <UnsupportedFileBody
+            title="Conflict not decided"
+            detail="Git still lists this file as conflicted and has no merged text to show. Keep or delete the file, then stage it."
+          />
+        )}
+      </>
+    );
+  }
+
   if (file.hasMergeConflicts === true) {
     if (unresolvedState.error != null) {
       return (
@@ -826,7 +840,10 @@ function FileDiffSectionView({
         {collapsed ? null : imageMimeType(file.path) != null ? (
           <ImageDiff path={file.path} />
         ) : (
-          <UnsupportedFileBody />
+          <UnsupportedFileBody
+            title="Binary file not shown"
+            detail="This file's contents are binary and can't be shown as a text diff."
+          />
         )}
       </>
     );
@@ -943,7 +960,7 @@ function FileDiffSectionView({
   );
 }
 
-function UnsupportedFileBody() {
+function UnsupportedFileBody({ title, detail }: { title: string; detail: string }) {
   return (
     <div
       role="note"
@@ -954,10 +971,8 @@ function UnsupportedFileBody() {
           <FileWarning aria-hidden="true" className="size-4" />
         </span>
         <div className="space-y-1">
-          <p className="font-medium text-foreground">Binary file not shown</p>
-          <p className="leading-relaxed">
-            This file's contents are binary and can't be shown as a text diff.
-          </p>
+          <p className="font-medium text-foreground">{title}</p>
+          <p className="leading-relaxed">{detail}</p>
         </div>
       </CardContent>
     </div>
