@@ -297,6 +297,13 @@ describe("buildDiffSession", () => {
       buildDiffSession(repo, repo, ["-R"]).files.find((f) => f.path === "resolved.txt"),
     ).toMatchObject({ additions: 0, deletions: 1 });
 
+    // An option's separate value is not a revision to compare with.
+    expect(
+      buildDiffSession(repo, repo, ["--diff-algorithm", "histogram"]).files.find(
+        (f) => f.path === "resolved.txt",
+      ),
+    ).toMatchObject({ additions: 1, deletions: 0 });
+
     // A commit range and a pathspec do not cover the working tree's conflicts.
     expect(buildDiffSession(repo, repo, ["main~1", "main"]).files.map((f) => f.path)).not.toContain(
       "a-normal.txt",
@@ -308,6 +315,25 @@ describe("buildDiffSession", () => {
       additions: 0,
       isUndecidedConflict: true,
     });
+  });
+
+  test("does not report conflicts when the reviewer's filter hides every change", () => {
+    const repo = mkdtempSync(join(tmpdir(), "diffdeck-filter-"));
+    tempRepos.push(repo);
+    const write = (path: string, contents: string) => writeFileSync(join(repo, path), contents);
+    runGit(repo, ["init", "-q", "-b", "main"]);
+    runGit(repo, ["config", "user.email", "test@example.com"]);
+    runGit(repo, ["config", "user.name", "Test"]);
+    write("a.txt", "one two\n");
+    runGit(repo, ["add", "."]);
+    runGit(repo, ["commit", "-qm", "base"]);
+    write("a.txt", "one  two\n");
+
+    for (const filter of [["--diff-filter=M"], ["--diff-filter", "M"]]) {
+      expect(buildDiffSession(repo, repo, filter, { whitespaceMode: "ignore-all" }).files).toEqual(
+        [],
+      );
+    }
   });
 
   test("resolves pathspecs from the folder the command ran in", async () => {

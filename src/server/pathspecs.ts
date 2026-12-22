@@ -8,6 +8,38 @@ export function optionsOf(diffArgs: readonly string[]): readonly string[] {
   return separator === -1 ? diffArgs : diffArgs.slice(0, separator);
 }
 
+/** Options whose value may be the next argument, as in "-S text". */
+const VALUE_OPTIONS = new Set(
+  (
+    "-S -G -O -l -I --diff-algorithm --diff-filter --anchored --output --inter-hunk-context " +
+    "--word-diff-regex --ignore-matching-lines --src-prefix --dst-prefix --line-prefix " +
+    "--find-object --rotate-to --skip-to --stat-width --stat-name-width --stat-count " +
+    "--stat-graph-width --ws-error-highlight --max-depth --color-moved-ws " +
+    "--output-indicator-new --output-indicator-old --output-indicator-context"
+  ).split(" "),
+);
+
+function isOptionValue(diffArgs: readonly string[], index: number): boolean {
+  return (
+    index > 0 && VALUE_OPTIONS.has(diffArgs[index - 1]!) && !isOptionValue(diffArgs, index - 1)
+  );
+}
+
+/** Whether these arguments name a revision, such as main or HEAD~2..HEAD. */
+export function hasRevision(diffArgs: readonly string[]): boolean {
+  const options = optionsOf(diffArgs);
+  return options.some((option, index) => !option.startsWith("-") && !isOptionValue(options, index));
+}
+
+/** Git adds filters up, so a later --diff-filter cannot narrow an earlier one. */
+export function withoutDiffFilter(options: readonly string[]): string[] {
+  return options.filter((option, index) =>
+    isOptionValue(options, index)
+      ? options[index - 1] !== "--diff-filter"
+      : option !== "--diff-filter" && !option.startsWith("--diff-filter="),
+  );
+}
+
 /** The reviewer's options, comparing with HEAD instead of the unmerged index. */
 export function headDiffArgs(diffArgs: readonly string[]): string[] {
   return [
@@ -34,8 +66,9 @@ export function rootDiffArgs(
   const firstPath =
     separator === -1
       ? diffArgs.findIndex(
-          (argument) =>
+          (argument, index) =>
             !argument.startsWith("-") &&
+            !isOptionValue(diffArgs, index) &&
             existsSync(join(currentDirectory, argument)) &&
             !isRevision(repoRoot, argument),
         )

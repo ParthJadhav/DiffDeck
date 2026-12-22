@@ -5,7 +5,13 @@ import type { GitStatus } from "@pierre/trees";
 import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { join, relative } from "node:path";
 import { execFile, spawnSync } from "node:child_process";
-import { headDiffArgs, optionsOf, rootDiffArgs } from "./pathspecs.js";
+import {
+  hasRevision,
+  headDiffArgs,
+  optionsOf,
+  rootDiffArgs,
+  withoutDiffFilter,
+} from "./pathspecs.js";
 import { DiffdeckError } from "./errors.js";
 import type { DiffBuildOptions, DiffSession } from "./types.js";
 import type { DiffFileSummary, DiffWhitespaceMode } from "./protocol.js";
@@ -746,7 +752,7 @@ function hydrateFileDiff(
 function getComparison(diffArgs: readonly string[]): "cached" | "revision" | "worktree" {
   const options = optionsOf(diffArgs);
   if (options.includes("--cached") || options.includes("--staged")) return "cached";
-  return options.some((option) => !option.startsWith("-")) ? "revision" : "worktree";
+  return hasRevision(diffArgs) ? "revision" : "worktree";
 }
 
 /** Paths Git still records as conflicted, within the scope the reviewer asked for. */
@@ -756,7 +762,7 @@ function getUnmergedPaths(repoRoot: string, diffArgs: readonly string[]): string
     "-c",
     "diff.relative=false",
     "diff",
-    ...options,
+    ...withoutDiffFilter(options),
     "--name-only",
     "-z",
     "--diff-filter=U",
