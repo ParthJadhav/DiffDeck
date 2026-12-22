@@ -251,6 +251,73 @@ describe("buildDiffSession", () => {
     );
   });
 
+  test("keeps conflicted files in the review after their markers are gone", () => {
+    const repo = mkdtempSync(join(tmpdir(), "diffdeck-resolved-"));
+    tempRepos.push(repo);
+    const write = (path: string, contents: string) => writeFileSync(join(repo, path), contents);
+    const paths = ["resolved.txt", "café.txt", "deleted-by-them.txt"];
+    runGit(repo, ["init", "-q", "-b", "main"]);
+    runGit(repo, ["config", "user.email", "test@example.com"]);
+    runGit(repo, ["config", "user.name", "Test"]);
+    for (const path of paths) write(path, "base\n");
+    write("a-normal.txt", "before\n");
+    runGit(repo, ["add", "."]);
+    runGit(repo, ["commit", "-qm", "base"]);
+    runGit(repo, ["checkout", "-qb", "incoming"]);
+    write("resolved.txt", "incoming\n");
+    write("café.txt", "incoming\n");
+    runGit(repo, ["rm", "-q", "deleted-by-them.txt"]);
+    runGit(repo, ["commit", "-qam", "incoming"]);
+    runGit(repo, ["checkout", "-q", "main"]);
+    for (const path of paths) write(path, "current\n");
+    runGit(repo, ["commit", "-qam", "current"]);
+    spawnSync("git", ["-C", repo, "merge", "incoming"], { encoding: "utf8" });
+    write("resolved.txt", "current\nand incoming\n");
+    write("a-normal.txt", "after\n");
+
+    const session = buildDiffSession(repo, repo, []);
+    const file = (path: string) => session.files.find((entry) => entry.path === path);
+    expect(session.files).toHaveLength(4);
+    expect(file("resolved.txt")).toMatchObject({ additions: 1, deletions: 0 });
+    expect(file("resolved.txt")?.hasMergeConflicts).toBeUndefined();
+    expect(session.fileDiffs.has("resolved.txt")).toBe(true);
+    expect(file("café.txt")).toMatchObject({ hasMergeConflicts: true });
+    expect(session.unresolvedFiles.get("café.txt")).toContain("<<<<<<<");
+    expect(file("deleted-by-them.txt")).toMatchObject({ isUndecidedConflict: true });
+
+    // A commit range and a pathspec do not cover the working tree's conflicts.
+    expect(buildDiffSession(repo, repo, ["main~1", "main"]).files.map((f) => f.path)).not.toContain(
+      "a-normal.txt",
+    );
+    expect(buildDiffSession(repo, repo, ["--", "a-normal.txt"]).files).toHaveLength(1);
+    // The index holds no resolution yet, so a staged review must not show the working copy.
+    const staged = buildDiffSession(repo, repo, ["--cached"]);
+    expect(staged.files.find((f) => f.path === "resolved.txt")).toMatchObject({
+      additions: 0,
+      isUndecidedConflict: true,
+    });
+  });
+
+  test("resolves pathspecs from the folder the command ran in", async () => {
+    const repo = await createRepoWithModifiedFile("src/a.ts");
+    const folder = join(repo, "src");
+    const paths = (args: string[]) => buildDiffSession(repo, folder, args).files.map((f) => f.path);
+    expect(paths(["--", "a.ts"])).toEqual(["src/a.ts"]);
+    expect(paths(["--", "src/a.ts"])).toEqual([]);
+    expect(paths([])).toEqual(["src/a.ts"]);
+  });
+
+  test("parses diffs whatever the reviewer's Git output settings are", async () => {
+    const repo = await createRepoWithModifiedFile("src/a.ts");
+    writeFileSync(join(repo, "src/a.ts"), "one\n\ntwo\n\nthree\n");
+    runGit(repo, ["commit", "-qam", "blank lines"]);
+    writeFileSync(join(repo, "src/a.ts"), "one\n\nTWO\n\nthree\n");
+    runGit(repo, ["config", "diff.suppressBlankEmpty", "true"]);
+    runGit(repo, ["config", "diff.relative", "true"]);
+    const [file] = buildDiffSession(repo, join(repo, "src"), []).files;
+    expect(file).toMatchObject({ path: "src/a.ts", additions: 1, deletions: 1 });
+  });
+
   test("classifies binary changes and unresolved merge conflicts", () => {
     const binaryRepo = mkdtempSync(join(tmpdir(), "diffdeck-binary-"));
     tempRepos.push(binaryRepo);

@@ -30,6 +30,8 @@ export interface DiffFileSummary {
   additions: number;
   deletions: number;
   hasMergeConflicts?: boolean;
+  /** Git lists the file as conflicted, but no conflict text or patch exists to show. */
+  isUndecidedConflict?: boolean;
   isBinary?: boolean;
 }
 

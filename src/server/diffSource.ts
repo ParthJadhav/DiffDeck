@@ -31,9 +31,12 @@ export function createGitDiffSource({
 }: GitDiffSourceOptions): DiffSource {
   let whitespaceMode: DiffWhitespaceMode = "normal";
   let generation = 0;
-  const build = (rawDiff: string) =>
-    buildDiffSessionFromRawDiff(repoRoot, currentDirectory, diffArgs, rawDiff, { debug });
-  let session = build(getRawDiff(repoRoot, diffArgs, whitespaceMode));
+  const build = (rawDiff: string, mode = whitespaceMode) =>
+    buildDiffSessionFromRawDiff(repoRoot, currentDirectory, diffArgs, rawDiff, {
+      debug,
+      whitespaceMode: mode,
+    });
+  let session = build(getRawDiff(currentDirectory, diffArgs, whitespaceMode));
   const install = (next: DiffSession) => {
     generation += 1;
     session = next;
@@ -43,15 +46,15 @@ export function createGitDiffSource({
   return {
     current: () => session,
     whitespaceMode: () => whitespaceMode,
-    refresh: () => install(build(getRawDiff(repoRoot, diffArgs, whitespaceMode))),
+    refresh: () => install(build(getRawDiff(currentDirectory, diffArgs, whitespaceMode))),
     setWhitespaceMode: (mode) => {
-      const next = build(getRawDiff(repoRoot, diffArgs, mode));
+      const next = build(getRawDiff(currentDirectory, diffArgs, mode), mode);
       whitespaceMode = mode;
       return install(next);
     },
     poll: async () => {
       const started = generation;
-      const rawDiff = await getRawDiffAsync(repoRoot, diffArgs, whitespaceMode);
+      const rawDiff = await getRawDiffAsync(currentDirectory, diffArgs, whitespaceMode);
       if (generation !== started || rawDiff === session.rawDiff) return null;
       const previousSnapshotId = session.snapshotId;
       const next = install(build(rawDiff));

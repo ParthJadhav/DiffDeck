@@ -270,6 +270,35 @@ test("cached diffs expose staged renames and the unstage write action", async ({
   }
 });
 
+test("a conflict without text stays in the review with its next step", async ({ page }) => {
+  // Deleted on one side and edited on the other: Git keeps the edit and prints no diff.
+  const fixture = createRepo({ "kept.txt": "base\n" });
+  const { repo } = fixture;
+  git(repo, "checkout", "-qb", "incoming");
+  git(repo, "rm", "-q", "kept.txt");
+  git(repo, "commit", "-qm", "delete");
+  git(repo, "checkout", "-q", "main");
+  writeRepoFile(repo, "kept.txt", "current\n");
+  git(repo, "commit", "-qam", "edit");
+  try {
+    git(repo, "merge", "incoming");
+  } catch {
+    // The conflict is the fixture.
+  }
+  const server = await launchDiffdeck(repo);
+  try {
+    await page.goto(`${server.baseURL}/`);
+    const file = page.locator('[data-file-path="kept.txt"]');
+    await expect(file.getByText("Conflict not decided")).toBeVisible();
+    await expect(file.getByText("Keep or delete the file, then stage it.")).toBeVisible();
+    await expect(file.getByRole("alert")).toHaveCount(0);
+    await page.screenshot({});
+  } finally {
+    await server.stop();
+    fixture.cleanup();
+  }
+});
+
 test("merge conflicts render the unresolved file and gate the accessible patch", async ({
   diagnostics,
   page,
