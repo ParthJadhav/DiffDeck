@@ -47,10 +47,11 @@ export function withoutDiffFilter(options: readonly string[]): string[] {
 
 /** The reviewer's options, comparing with HEAD instead of the unmerged index. */
 export function headDiffArgs(diffArgs: readonly string[]): string[] {
-  return [
-    ...optionsOf(diffArgs).filter((option) => !/^(?:--ours|--theirs|--base|-[0-3])$/.test(option)),
-    "HEAD",
-  ];
+  const options = optionsOf(diffArgs).filter(
+    (option, index, all) =>
+      isOptionValue(all, index) || !/^(?:--ours|--theirs|--base|-[0-3])$/.test(option),
+  );
+  return [...options, "HEAD"];
 }
 
 /**
@@ -107,7 +108,8 @@ function rootPathspec(folder: string, pathspec: string): string {
     const prefix = `${folder}/`;
     let literal = 0;
     while (literal < prefix.length && prefix[literal] === target[literal]) literal += 1;
-    magic.push(`prefix:${literal}`);
+    // Git counts the prefix in bytes.
+    magic.push(`prefix:${Buffer.byteLength(prefix.slice(0, literal))}`);
   }
   return magic.length === 0 ? target : `:(${magic.join(",")})${target}`;
 }

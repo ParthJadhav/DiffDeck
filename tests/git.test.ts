@@ -12,7 +12,7 @@ import {
   getRawDiffAsync,
   resolveRepoRoot,
 } from "../src/server/git.js";
-import { rootDiffArgs } from "../src/server/pathspecs.js";
+import { headDiffArgs, rootDiffArgs } from "../src/server/pathspecs.js";
 import { readImageSide } from "../src/server/repositoryActions.js";
 
 const tempRepos: string[] = [];
@@ -304,6 +304,8 @@ describe("buildDiffSession", () => {
       ),
     ).toMatchObject({ additions: 1, deletions: 0 });
 
+    expect(headDiffArgs(["-S", "--ours", "--ours"])).toEqual(["-S", "--ours", "HEAD"]);
+
     // A commit range and a pathspec do not cover the working tree's conflicts.
     expect(buildDiffSession(repo, repo, ["main~1", "main"]).files.map((f) => f.path)).not.toContain(
       "a-normal.txt",
@@ -398,6 +400,10 @@ describe("buildDiffSession", () => {
     expect(rootDiffArgs(repo, join(repo, "src"), ["--", ":(icase)a.txt"])).toEqual([
       "--",
       ":(icase,prefix:4)src/a.txt",
+    ]);
+    expect(rootDiffArgs(repo, join(repo, "日本語[id]"), ["--", "a.txt"])).toEqual([
+      "--",
+      ":(prefix:14)日本語[id]/a.txt",
     ]);
     // "a.txt" is the value of -O here, not a path to review.
     expect(rootDiffArgs(repo, join(repo, "src"), ["-O", "a.txt"])).toEqual(["-O", "a.txt"]);
