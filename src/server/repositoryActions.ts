@@ -1,13 +1,14 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { getFileDiff, headDiffArgs } from "./git.js";
+import { getFileDiff } from "./git.js";
 import {
   imageMimeType,
   type DiffWhitespaceMode,
   type ImageSideName,
   type WriteAction,
 } from "./protocol.js";
+import { headDiffArgs } from "./pathspecs.js";
 import type { DiffSession } from "./types.js";
 
 type WriteDiffMode = "worktree" | "cached" | "readonly";

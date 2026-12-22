@@ -3,9 +3,17 @@ import { existsSync } from "node:fs";
 import { isAbsolute, join, posix, relative, sep } from "node:path";
 
 /** The options and revisions of a `git diff` command, without its paths. */
-export function diffOptions(diffArgs: readonly string[]): readonly string[] {
+export function optionsOf(diffArgs: readonly string[]): readonly string[] {
   const separator = diffArgs.indexOf("--");
   return separator === -1 ? diffArgs : diffArgs.slice(0, separator);
+}
+
+/** The reviewer's options, comparing with HEAD instead of the unmerged index. */
+export function headDiffArgs(diffArgs: readonly string[]): string[] {
+  return [
+    ...optionsOf(diffArgs).filter((option) => !/^(?:--ours|--theirs|--base|-[0-3])$/.test(option)),
+    "HEAD",
+  ];
 }
 
 /**

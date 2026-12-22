@@ -5,7 +5,7 @@ import type { GitStatus } from "@pierre/trees";
 import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { join, relative } from "node:path";
 import { execFile, spawnSync } from "node:child_process";
-import { diffOptions, rootDiffArgs } from "./pathspecs.js";
+import { headDiffArgs, optionsOf, rootDiffArgs } from "./pathspecs.js";
 import { DiffdeckError } from "./errors.js";
 import type { DiffBuildOptions, DiffSession } from "./types.js";
 import type { DiffFileSummary, DiffWhitespaceMode } from "./protocol.js";
@@ -136,7 +136,7 @@ function gitDiffArgs(
   whitespaceMode: DiffWhitespaceMode = "normal",
 ): string[] {
   // -R swaps the prefixes along with the sides; the parser expects a/ first.
-  const reversed = diffOptions(diffArgs).includes("-R");
+  const reversed = optionsOf(diffArgs).includes("-R");
   return [
     "-c",
     "core.quotePath=false",
@@ -179,11 +179,10 @@ export function getFileDiff(
   paths: string | readonly string[],
   whitespaceMode: DiffWhitespaceMode,
 ): string {
+  const separator = diffArgs.indexOf("--");
+  const diffOptions = separator === -1 ? diffArgs : diffArgs.slice(0, separator);
   const pathspec = typeof paths === "string" ? [paths] : paths;
-  return runGit(
-    repoRoot,
-    gitDiffArgs([...diffOptions(diffArgs), "--", ...pathspec], whitespaceMode),
-  );
+  return runGit(repoRoot, gitDiffArgs([...diffOptions, "--", ...pathspec], whitespaceMode));
 }
 
 function decodeGitQuotedPathToken(input: string, startIndex: number): GitPathToken | null {
@@ -745,14 +744,14 @@ function hydrateFileDiff(
 }
 
 function getComparison(diffArgs: readonly string[]): "cached" | "revision" | "worktree" {
-  const options = diffOptions(diffArgs);
+  const options = optionsOf(diffArgs);
   if (options.includes("--cached") || options.includes("--staged")) return "cached";
   return options.some((option) => !option.startsWith("-")) ? "revision" : "worktree";
 }
 
 /** Paths Git still records as conflicted, within the scope the reviewer asked for. */
 function getUnmergedPaths(repoRoot: string, diffArgs: readonly string[]): string[] {
-  const options = diffOptions(diffArgs);
+  const options = optionsOf(diffArgs);
   const output = tryGit(repoRoot, [
     "-c",
     "diff.relative=false",
@@ -784,16 +783,6 @@ function findResolvedConflicts(
     const contents = readWorktreeFile(repoRoot, path);
     return contents == null || !hasMergeConflictMarkers(contents);
   });
-}
-
-/** The reviewer's options, comparing with HEAD instead of the unmerged index. */
-export function headDiffArgs(diffArgs: readonly string[]): string[] {
-  return [
-    ...diffOptions(diffArgs).filter(
-      (option) => !/^(?:--ours|--theirs|--base|-[0-3])$/.test(option),
-    ),
-    "HEAD",
-  ];
 }
 
 function getHeadDiff(
