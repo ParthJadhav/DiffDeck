@@ -155,10 +155,17 @@ function useDiffDeckSessionModel({
         path: file.path,
         prevPath: file.prevPath,
       })),
+      pathspecDirectory: session.pathspecDirectory,
       repoRoot: session.repoRoot,
       snapshotId: session.snapshotId,
     }),
-    [canonicalFiles, session.diffArgs, session.repoRoot, session.snapshotId],
+    [
+      canonicalFiles,
+      session.diffArgs,
+      session.pathspecDirectory,
+      session.repoRoot,
+      session.snapshotId,
+    ],
   );
   const [preferredSelectedPath] = useState(() =>
     new URLSearchParams(window.location.search).get("file"),

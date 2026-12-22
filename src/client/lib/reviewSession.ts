@@ -36,7 +36,7 @@ export interface ReviewSessionFile {
 export interface ReviewSessionSnapshot {
   diffArgs: string[];
   files: ReviewSessionFile[];
-  pathspecDirectory?: string;
+  pathspecDirectory: string | undefined;
   repoRoot: string;
   snapshotId: string;
 }

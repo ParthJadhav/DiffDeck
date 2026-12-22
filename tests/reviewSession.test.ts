@@ -22,6 +22,7 @@ const first: ReviewSessionSnapshot = {
     { path: "src/a.ts", diffId: "a1" },
     { path: "src/b.ts", diffId: "b1" },
   ],
+  pathspecDirectory: undefined,
   repoRoot: "/repo",
   snapshotId: "snapshot-1",
 };
