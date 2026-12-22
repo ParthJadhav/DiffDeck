@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -9,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { buildDiffSession } from "../src/server/git.js";
@@ -778,6 +779,42 @@ describe("git diff source", () => {
     expect(staged).not.toContain("changed near start");
     expect(readFileSync(join(repo, "moved.txt"), "utf8")).toContain("changed near start");
   });
+
+  // Git reads "[id]" as a glob that also matches the sibling route "i".
+  for (const [name, diffArgs, action, hunkIndex] of [
+    ["stages a file", [], "stage", undefined],
+    ["stages a hunk", [], "stage", 0],
+    ["reverts a file", [], "revert", undefined],
+    ["unstages a file", ["--cached"], "unstage", undefined],
+    ["reverts a staged file", ["--cached"], "revert", undefined],
+  ] as const) {
+    test(`${name} in a bracketed route without touching its sibling`, async () => {
+      const repo = createWritableRepo();
+      const route = "app/[id]/page.tsx";
+      const sibling = "app/i/page.tsx";
+      for (const path of [route, sibling]) {
+        mkdirSync(dirname(join(repo, path)), { recursive: true });
+        writeFileSync(join(repo, path), "old\n");
+      }
+      runGit(repo, ["add", "app"]);
+      runGit(repo, ["commit", "-qm", "routes"]);
+      for (const path of [route, sibling]) writeFileSync(join(repo, path), "new\n");
+      if (diffArgs.length > 0) runGit(repo, ["add", "app"]);
+      const state = (path: string) => [
+        readFileSync(join(repo, path), "utf8"),
+        runGit(repo, ["show", `:${path}`]),
+      ];
+      const before = { route: state(route), sibling: state(sibling) };
+
+      const source = gitSource(repo, [...diffArgs]);
+      const server = await startServer(source, 0, "127.0.0.1", { write: true });
+      servers.push(server);
+      const response = await postWrite(server, source, { action, path: route, hunkIndex });
+      expect(response.status).toBe(200);
+      expect(state(route)).not.toEqual(before.route);
+      expect(state(sibling)).toEqual(before.sibling);
+    });
+  }
 
   test("stages one hunk of a CRLF file byte for byte", async () => {
     const repo = createMultiHunkRepo();

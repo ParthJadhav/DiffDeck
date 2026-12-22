@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { getFileDiff } from "./git.js";
+import { getFileDiff, LITERAL_PATHS } from "./git.js";
 import {
   imageMimeType,
   type DiffWhitespaceMode,
@@ -113,7 +113,9 @@ export function applyWriteAction(
         : mode === "cached"
           ? ["restore", "--source=HEAD", "--staged", "--worktree", "--", ...paths]
           : ["restore", "--worktree", "--", path];
-  const result = spawnSync("git", ["-C", session.repoRoot, ...args], { encoding: "utf8" });
+  const result = spawnSync("git", ["-C", session.repoRoot, LITERAL_PATHS, ...args], {
+    encoding: "utf8",
+  });
   return result.status === 0
     ? { ok: true }
     : { ok: false, error: result.stderr || `Unable to ${action} ${path}.` };
