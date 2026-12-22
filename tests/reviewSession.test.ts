@@ -34,6 +34,14 @@ describe("ReviewSession", () => {
     );
   });
 
+  test("keeps relative pathspecs from different folders apart", () => {
+    const scoped = { ...first, diffArgs: ["--", "a.ts"] };
+    const keys = [undefined, "src", "tests"].map((pathspecDirectory) =>
+      createReviewSessionIdentity({ ...scoped, pathspecDirectory }),
+    );
+    expect(new Set(keys).size).toBe(3);
+  });
+
   test("round trips persisted review progress, drafts, and filters", () => {
     const state = createReviewSession(first, ["src/b.ts"]);
     state.viewedPaths = ["src/a.ts"];

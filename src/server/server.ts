@@ -59,6 +59,7 @@ function serializeSession(
     snapshotId: session.snapshotId,
     repoRoot: session.repoRoot,
     currentDirectory: session.currentDirectory,
+    pathspecDirectory: session.pathspecDirectory,
     diffArgs: session.diffArgs,
     files: session.files,
     commits: session.commits,

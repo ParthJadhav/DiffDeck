@@ -202,7 +202,8 @@ export function readImageSide(
 ): Buffer | null {
   let diff: string;
   try {
-    diff = getFileDiff(session.repoRoot, session.diffArgs, path, whitespaceMode);
+    const diffArgs = session.headPaths.has(path) ? ["HEAD"] : session.diffArgs;
+    diff = getFileDiff(session.repoRoot, diffArgs, path, whitespaceMode);
   } catch {
     return null;
   }

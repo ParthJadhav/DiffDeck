@@ -12,6 +12,7 @@ import {
   getRawDiffAsync,
   resolveRepoRoot,
 } from "../src/server/git.js";
+import { readImageSide } from "../src/server/repositoryActions.js";
 
 const tempRepos: string[] = [];
 
@@ -285,6 +286,11 @@ describe("buildDiffSession", () => {
     expect(session.unresolvedFiles.get("café.txt")).toContain("<<<<<<<");
     expect(file("deleted-by-them.txt")).toMatchObject({ isUndecidedConflict: true });
 
+    // --theirs already prints an ordinary patch for these files.
+    const theirs = buildDiffSession(repo, repo, ["--theirs"]);
+    expect(theirs.files.filter((f) => f.path === "resolved.txt")).toHaveLength(1);
+    expect(theirs.fileDiffs.get("resolved.txt")?.deletionLines.join("")).toBe("incoming\n");
+
     // A commit range and a pathspec do not cover the working tree's conflicts.
     expect(buildDiffSession(repo, repo, ["main~1", "main"]).files.map((f) => f.path)).not.toContain(
       "a-normal.txt",
@@ -305,6 +311,39 @@ describe("buildDiffSession", () => {
     expect(paths(["--", "a.ts"])).toEqual(["src/a.ts"]);
     expect(paths(["--", "src/a.ts"])).toEqual([]);
     expect(paths([])).toEqual(["src/a.ts"]);
+
+    const scope = (args: string[]) => buildDiffSession(repo, folder, args).pathspecDirectory;
+    expect(scope(["--", "a.ts"])).toBe("src");
+    expect(scope(["a.ts"])).toBe("src");
+    expect(scope(["HEAD"])).toBeUndefined();
+    expect(buildDiffSession(repo, repo, ["--", "src/a.ts"]).pathspecDirectory).toBeUndefined();
+  });
+
+  test("shows both sides of a conflicted image that has been replaced", () => {
+    const repo = mkdtempSync(join(tmpdir(), "diffdeck-conflict-image-"));
+    tempRepos.push(repo);
+    const image = (label: string) =>
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, ...Buffer.from(label)]);
+    const commit = (label: string) => {
+      writeFileSync(join(repo, "logo.png"), image(label));
+      runGit(repo, ["add", "."]);
+      runGit(repo, ["commit", "-qm", label]);
+    };
+    runGit(repo, ["init", "-q", "-b", "main"]);
+    runGit(repo, ["config", "user.email", "test@example.com"]);
+    runGit(repo, ["config", "user.name", "Test"]);
+    commit("base");
+    runGit(repo, ["checkout", "-qb", "incoming"]);
+    commit("incoming");
+    runGit(repo, ["checkout", "-q", "main"]);
+    commit("current");
+    spawnSync("git", ["-C", repo, "merge", "incoming"], { encoding: "utf8" });
+    writeFileSync(join(repo, "logo.png"), image("combined"));
+
+    const session = buildDiffSession(repo, repo, []);
+    expect(session.files).toMatchObject([{ path: "logo.png", isBinary: true }]);
+    expect(readImageSide(session, "normal", "logo.png", "old")).toEqual(image("current"));
+    expect(readImageSide(session, "normal", "logo.png", "new")).toEqual(image("combined"));
   });
 
   test("parses diffs whatever the reviewer's Git output settings are", async () => {

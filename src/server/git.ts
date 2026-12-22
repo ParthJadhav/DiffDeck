@@ -761,22 +761,33 @@ function getUnmergedPaths(directory: string, diffArgs: readonly string[]): strin
 /**
  * Git prints conflicted files as a combined diff, or only as "Unmerged path".
  * Once the markers are gone nothing else shows the file until it is staged, so
- * review it against HEAD, like any other change.
+ * review it against HEAD, like any other change. Options such as --theirs
+ * already give these files an ordinary patch, which wins.
  */
-function getResolvedConflictDiff(
+function findResolvedConflicts(
   repoRoot: string,
   unmergedPaths: readonly string[],
-  whitespaceMode: DiffWhitespaceMode | undefined,
-): string {
-  const resolved = unmergedPaths.filter((path) => {
+  shownDiff: string,
+): string[] {
+  if (unmergedPaths.length === 0) return [];
+  const shown = new Set(describeRawDiffFiles(shownDiff).map((file) => file.newPath));
+  return unmergedPaths.filter((path) => {
+    if (shown.has(path)) return false;
     const contents = readWorktreeFile(repoRoot, path);
     return contents == null || !hasMergeConflictMarkers(contents);
   });
-  if (resolved.length === 0) return "";
+}
+
+function getHeadDiff(
+  repoRoot: string,
+  paths: readonly string[],
+  whitespaceMode: DiffWhitespaceMode | undefined,
+): string {
+  if (paths.length === 0) return "";
   return (
     tryGit(repoRoot, [
       "--literal-pathspecs",
-      ...gitDiffArgs(["HEAD", "--", ...resolved], whitespaceMode),
+      ...gitDiffArgs(["HEAD", "--", ...paths], whitespaceMode),
     ]) ?? ""
   );
 }
@@ -832,6 +843,18 @@ function mergeTypeChangePair(first: FileDiffMetadata, second: FileDiffMetadata):
   };
 }
 
+/** Whether the same arguments could cover other files when run from another folder. */
+function dependsOnDirectory(directory: string, diffArgs: readonly string[]): boolean {
+  const separator = diffArgs.indexOf("--");
+  if (separator !== -1 && separator < diffArgs.length - 1) return true;
+  // Without "--", Git reads an argument as a path only when that path exists.
+  return diffArgs.some(
+    (argument) =>
+      argument === "--relative" ||
+      (!argument.startsWith("-") && existsSync(join(directory, argument))),
+  );
+}
+
 export function buildDiffSession(
   repoRoot: string,
   currentDirectory: string,
@@ -869,9 +892,9 @@ export function buildDiffSessionFromRawDiff(
 
   const unmergedPaths = getUnmergedPaths(currentDirectory, diffArgs);
   const reviewsIndex = diffArgs.includes("--cached") || diffArgs.includes("--staged");
-  const parseableRawDiff =
-    stripCombinedDiffFiles(rawDiff) +
-    (reviewsIndex ? "" : getResolvedConflictDiff(repoRoot, unmergedPaths, options?.whitespaceMode));
+  const shownDiff = stripCombinedDiffFiles(rawDiff);
+  const headPaths = reviewsIndex ? [] : findResolvedConflicts(repoRoot, unmergedPaths, shownDiff);
+  const parseableRawDiff = shownDiff + getHeadDiff(repoRoot, headPaths, options?.whitespaceMode);
   if (parseableRawDiff.trim().length > 0) {
     const normalizedDiff = normalizeRawGitDiffForParser(parseableRawDiff);
     logRawDiffContext(logger, parseableRawDiff, normalizedDiff);
@@ -988,8 +1011,13 @@ export function buildDiffSessionFromRawDiff(
     snapshotId,
     repoRoot,
     currentDirectory: currentDirectoryDisplay,
+    pathspecDirectory:
+      currentDirectoryDisplay !== "." && dependsOnDirectory(currentDirectory, diffArgs)
+        ? currentDirectoryDisplay
+        : undefined,
     diffArgs,
     files,
+    headPaths: new Set(headPaths),
     commits,
     fileDiffs,
     unresolvedFiles,

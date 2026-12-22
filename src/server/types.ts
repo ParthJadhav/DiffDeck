@@ -5,9 +5,13 @@ export interface DiffSession {
   snapshotId: string;
   repoRoot: string;
   currentDirectory: string;
+  /** Set when the pathspecs under review are relative to a subfolder. */
+  pathspecDirectory?: string;
   diffArgs: string[];
   files: DiffFileSummary[];
   commits: DiffCommit[];
+  /** Resolved conflicts, shown against HEAD because `diffArgs` has no ordinary patch for them. */
+  headPaths: ReadonlySet<string>;
   fileDiffs: Map<string, FileDiffMetadata>;
   unresolvedFiles: Map<string, string>;
   rawDiff: string;
