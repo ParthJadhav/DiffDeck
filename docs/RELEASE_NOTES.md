@@ -1,3 +1,27 @@
+# DiffDeck 0.10.0 — nothing missing from the review
+
+A review is only finished if every changed file was in it. 0.10.0 fixes the cases we found where a
+file could go missing, and one where a write could reach a file you didn't pick.
+
+- **Reverting `app/[id]/page.tsx` touches only that file.** Git reads `[id]` as a pattern, so a revert
+  could also discard changes in `app/i/page.tsx`. If you use Next.js or SvelteKit routes with
+  `--write`, update.
+- **Conflicted files stay listed** until Git considers them resolved, including files one side
+  deleted.
+- **Subfolder and reversed reviews** show the right files under their real paths.
+- **Watch mode** notices changes made while the browser was asleep or reconnecting.
+
+Notes got better too:
+
+- Mark a note **Blocking**, **Nit**, or **FYI**. Your agent receives the label.
+- Write an overall **summary** that leads the handoff.
+- **Search and filter** notes. The handoff still includes all of them.
+- The new **Commits** tab shows the commits a range diff covers.
+
+Review packets stay version 2. See `CHANGELOG.md` for the full list.
+
+---
+
 # DiffDeck 0.9.0 — hunk actions write the hunk you clicked
 
 Stage, unstage, and revert are the riskiest buttons in DiffDeck: they change your index and your

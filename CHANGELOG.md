@@ -4,6 +4,11 @@ All notable changes to DiffDeck. Versions follow [Semantic Versioning](https://s
 
 ## [Unreleased]
 
+## [0.10.0] — 2026-12-22
+
+Every changed file shows up in the review, writes touch only the file you picked, and notes can be
+labelled, searched, and summed up. Review packets stay version 2.
+
 ### Added
 
 - **Commits tab for range diffs.** A diff that covers commits now shows them in the sidebar, oldest
@@ -20,6 +25,25 @@ All notable changes to DiffDeck. Versions follow [Semantic Versioning](https://s
   Filtering changes only the list. The review packet still includes every note.
 - **Search Notes.** Find words across note text and file paths, then narrow matches by label
   and status. Escape clears the search.
+
+### Fixed
+
+- **Stage, unstage, and revert treat paths literally.** Git read `app/[id]/page.tsx` as a pattern, so
+  reverting it could also discard changes in `app/i/page.tsx`. Pathspecs you pass on the command
+  line still work as patterns.
+- **Conflicted files stay in the review.** Files whose markers were already removed, and conflicts
+  with no text to show, such as a file one side deleted, used to disappear while Git still listed
+  them as unmerged. Staging part of a conflicted file now explains that the whole file is needed.
+- **Reviews opened from a subfolder.** Pathspecs now mean what they mean to Git in that folder.
+- **Reversed reviews (`-R`)** list the real path instead of paths such as `a/src/a.ts`.
+- **`diff.relative` and `diff.suppressBlankEmpty`** no longer drop files or break parsing.
+- **Watch mode after a dropped connection.** A change made while the browser was reconnecting, for
+  example after sleep or when switching Auto refresh, is now noticed.
+- **File names containing ` b/`** are kept intact when only the file mode changed.
+
+### Known limits
+
+- With `--watch`, editing a file that one side of a conflict deleted does not refresh the review.
 
 ## [0.9.0] — 2026-11-08
 
