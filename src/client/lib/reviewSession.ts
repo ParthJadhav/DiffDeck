@@ -36,7 +36,6 @@ export interface ReviewSessionFile {
 export interface ReviewSessionSnapshot {
   diffArgs: string[];
   files: ReviewSessionFile[];
-  pathspecDirectory: string | undefined;
   repoRoot: string;
   snapshotId: string;
 }
@@ -75,11 +74,7 @@ export interface ReviewSessionState {
 }
 
 export function createReviewSessionIdentity(snapshot: ReviewSessionSnapshot): string {
-  const { repoRoot, diffArgs, pathspecDirectory } = snapshot;
-  // "-- a.ts" names another file in every folder. Other reviews keep their existing key.
-  const source = JSON.stringify(
-    pathspecDirectory == null ? [repoRoot, diffArgs] : [repoRoot, diffArgs, pathspecDirectory],
-  );
+  const source = JSON.stringify([snapshot.repoRoot, snapshot.diffArgs]);
   let hash = 0x811c9dc5;
   for (let index = 0; index < source.length; index += 1) {
     hash ^= source.charCodeAt(index);

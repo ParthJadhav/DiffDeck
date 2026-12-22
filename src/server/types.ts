@@ -5,8 +5,6 @@ export interface DiffSession {
   snapshotId: string;
   repoRoot: string;
   currentDirectory: string;
-  /** Set when the pathspecs under review are relative to a subfolder. */
-  pathspecDirectory?: string;
   diffArgs: string[];
   files: DiffFileSummary[];
   commits: DiffCommit[];

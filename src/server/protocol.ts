@@ -53,8 +53,6 @@ export interface SessionPayload {
   snapshotId: string;
   repoRoot: string;
   currentDirectory: string;
-  /** Set when the pathspecs under review are relative to a subfolder. */
-  pathspecDirectory?: string;
   diffArgs: string[];
   files: DiffFileSummary[];
   /** Commits the diff covers, oldest first; empty for working-tree and index diffs. */

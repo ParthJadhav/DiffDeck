@@ -5,6 +5,7 @@ import type { GitStatus } from "@pierre/trees";
 import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { join, relative } from "node:path";
 import { execFile, spawnSync } from "node:child_process";
+import { diffOptions, rootDiffArgs } from "./pathspecs.js";
 import { DiffdeckError } from "./errors.js";
 import type { DiffBuildOptions, DiffSession } from "./types.js";
 import type { DiffFileSummary, DiffWhitespaceMode } from "./protocol.js";
@@ -134,6 +135,8 @@ function gitDiffArgs(
   diffArgs: readonly string[],
   whitespaceMode: DiffWhitespaceMode = "normal",
 ): string[] {
+  // -R swaps the prefixes along with the sides; the parser expects a/ first.
+  const reversed = diffOptions(diffArgs).includes("-R");
   return [
     "-c",
     "core.quotePath=false",
@@ -142,8 +145,8 @@ function gitDiffArgs(
     "-c",
     "diff.relative=false",
     "diff",
-    "--src-prefix=a/",
-    "--dst-prefix=b/",
+    `--src-prefix=${reversed ? "b/" : "a/"}`,
+    `--dst-prefix=${reversed ? "a/" : "b/"}`,
     "--find-renames",
     "--submodule=diff",
     "--binary",
@@ -154,21 +157,20 @@ function gitDiffArgs(
   ];
 }
 
-/** `directory` is where the reviewer ran the command: Git resolves their pathspecs from there. */
 export function getRawDiff(
-  directory: string,
+  repoRoot: string,
   diffArgs: readonly string[],
   whitespaceMode?: DiffWhitespaceMode,
 ): string {
-  return runGit(directory, gitDiffArgs(diffArgs, whitespaceMode));
+  return runGit(repoRoot, gitDiffArgs(diffArgs, whitespaceMode));
 }
 
 export function getRawDiffAsync(
-  directory: string,
+  repoRoot: string,
   diffArgs: readonly string[],
   whitespaceMode?: DiffWhitespaceMode,
 ): Promise<string> {
-  return runGitAsync(directory, gitDiffArgs(diffArgs, whitespaceMode));
+  return runGitAsync(repoRoot, gitDiffArgs(diffArgs, whitespaceMode));
 }
 
 export function getFileDiff(
@@ -177,10 +179,11 @@ export function getFileDiff(
   paths: string | readonly string[],
   whitespaceMode: DiffWhitespaceMode,
 ): string {
-  const separator = diffArgs.indexOf("--");
-  const diffOptions = separator === -1 ? diffArgs : diffArgs.slice(0, separator);
   const pathspec = typeof paths === "string" ? [paths] : paths;
-  return runGit(repoRoot, gitDiffArgs([...diffOptions, "--", ...pathspec], whitespaceMode));
+  return runGit(
+    repoRoot,
+    gitDiffArgs([...diffOptions(diffArgs), "--", ...pathspec], whitespaceMode),
+  );
 }
 
 function decodeGitQuotedPathToken(input: string, startIndex: number): GitPathToken | null {
@@ -741,19 +744,24 @@ function hydrateFileDiff(
   }
 }
 
+function getComparison(diffArgs: readonly string[]): "cached" | "revision" | "worktree" {
+  const options = diffOptions(diffArgs);
+  if (options.includes("--cached") || options.includes("--staged")) return "cached";
+  return options.some((option) => !option.startsWith("-")) ? "revision" : "worktree";
+}
+
 /** Paths Git still records as conflicted, within the scope the reviewer asked for. */
-function getUnmergedPaths(directory: string, diffArgs: readonly string[]): string[] {
-  const separator = diffArgs.indexOf("--");
-  const end = separator === -1 ? diffArgs.length : separator;
-  const output = tryGit(directory, [
+function getUnmergedPaths(repoRoot: string, diffArgs: readonly string[]): string[] {
+  const options = diffOptions(diffArgs);
+  const output = tryGit(repoRoot, [
     "-c",
     "diff.relative=false",
     "diff",
-    ...diffArgs.slice(0, end),
+    ...options,
     "--name-only",
     "-z",
     "--diff-filter=U",
-    ...diffArgs.slice(end),
+    ...diffArgs.slice(options.length),
   ]);
   return output?.split("\0").filter((path) => path.length > 0) ?? [];
 }
@@ -778,8 +786,19 @@ function findResolvedConflicts(
   });
 }
 
+/** The reviewer's options, comparing with HEAD instead of the unmerged index. */
+export function headDiffArgs(diffArgs: readonly string[]): string[] {
+  return [
+    ...diffOptions(diffArgs).filter(
+      (option) => !/^(?:--ours|--theirs|--base|-[0-3])$/.test(option),
+    ),
+    "HEAD",
+  ];
+}
+
 function getHeadDiff(
   repoRoot: string,
+  diffArgs: readonly string[],
   paths: readonly string[],
   whitespaceMode: DiffWhitespaceMode | undefined,
 ): string {
@@ -787,7 +806,7 @@ function getHeadDiff(
   return (
     tryGit(repoRoot, [
       "--literal-pathspecs",
-      ...gitDiffArgs(["HEAD", "--", ...paths], whitespaceMode),
+      ...gitDiffArgs([...headDiffArgs(diffArgs), "--", ...paths], whitespaceMode),
     ]) ?? ""
   );
 }
@@ -843,29 +862,18 @@ function mergeTypeChangePair(first: FileDiffMetadata, second: FileDiffMetadata):
   };
 }
 
-/** Whether the same arguments could cover other files when run from another folder. */
-function dependsOnDirectory(directory: string, diffArgs: readonly string[]): boolean {
-  const separator = diffArgs.indexOf("--");
-  if (separator !== -1 && separator < diffArgs.length - 1) return true;
-  // Without "--", Git reads an argument as a path only when that path exists.
-  return diffArgs.some(
-    (argument) =>
-      argument === "--relative" ||
-      (!argument.startsWith("-") && existsSync(join(directory, argument))),
-  );
-}
-
 export function buildDiffSession(
   repoRoot: string,
   currentDirectory: string,
   diffArgs: string[],
   options?: DiffBuildOptions,
 ): DiffSession {
+  const args = rootDiffArgs(repoRoot, currentDirectory, diffArgs);
   return buildDiffSessionFromRawDiff(
     repoRoot,
     currentDirectory,
-    diffArgs,
-    getRawDiff(currentDirectory, diffArgs, options?.whitespaceMode),
+    args,
+    getRawDiff(repoRoot, args, options?.whitespaceMode),
     options,
   );
 }
@@ -877,7 +885,7 @@ export function buildDiffSessionFromRawDiff(
   rawDiff: string,
   options?: DiffBuildOptions,
 ): DiffSession {
-  const commits = listCommits(currentDirectory, diffArgs);
+  const commits = listCommits(repoRoot, diffArgs);
   const logger = createLogger(options);
   logger?.(`repo root: ${repoRoot}`);
   logger?.(`working directory: ${currentDirectory}`);
@@ -890,11 +898,16 @@ export function buildDiffSessionFromRawDiff(
   const currentDirectoryDisplay =
     relativeDirectory.length === 0 || relativeDirectory.startsWith("..") ? "." : relativeDirectory;
 
-  const unmergedPaths = getUnmergedPaths(currentDirectory, diffArgs);
-  const reviewsIndex = diffArgs.includes("--cached") || diffArgs.includes("--staged");
+  const unmergedPaths = getUnmergedPaths(repoRoot, diffArgs);
+  // Reviews of the index have no resolution to show yet, and Git already
+  // prints ordinary patches when it compares the worktree with a revision.
+  const comparesWithIndex = getComparison(diffArgs) === "worktree";
   const shownDiff = stripCombinedDiffFiles(rawDiff);
-  const headPaths = reviewsIndex ? [] : findResolvedConflicts(repoRoot, unmergedPaths, shownDiff);
-  const parseableRawDiff = shownDiff + getHeadDiff(repoRoot, headPaths, options?.whitespaceMode);
+  const headPaths = comparesWithIndex
+    ? findResolvedConflicts(repoRoot, unmergedPaths, shownDiff)
+    : [];
+  const parseableRawDiff =
+    shownDiff + getHeadDiff(repoRoot, diffArgs, headPaths, options?.whitespaceMode);
   if (parseableRawDiff.trim().length > 0) {
     const normalizedDiff = normalizeRawGitDiffForParser(parseableRawDiff);
     logRawDiffContext(logger, parseableRawDiff, normalizedDiff);
@@ -1011,10 +1024,6 @@ export function buildDiffSessionFromRawDiff(
     snapshotId,
     repoRoot,
     currentDirectory: currentDirectoryDisplay,
-    pathspecDirectory:
-      currentDirectoryDisplay !== "." && dependsOnDirectory(currentDirectory, diffArgs)
-        ? currentDirectoryDisplay
-        : undefined,
     diffArgs,
     files,
     headPaths: new Set(headPaths),

@@ -22,7 +22,6 @@ const first: ReviewSessionSnapshot = {
     { path: "src/a.ts", diffId: "a1" },
     { path: "src/b.ts", diffId: "b1" },
   ],
-  pathspecDirectory: undefined,
   repoRoot: "/repo",
   snapshotId: "snapshot-1",
 };
@@ -33,14 +32,6 @@ describe("ReviewSession", () => {
     expect(createReviewSessionIdentity(first)).toBe(
       createReviewSessionIdentity({ ...first, snapshotId: "later", files: [] }),
     );
-  });
-
-  test("keeps relative pathspecs from different folders apart", () => {
-    const scoped = { ...first, diffArgs: ["--", "a.ts"] };
-    const keys = [undefined, "src", "tests"].map((pathspecDirectory) =>
-      createReviewSessionIdentity({ ...scoped, pathspecDirectory }),
-    );
-    expect(new Set(keys).size).toBe(3);
   });
 
   test("round trips persisted review progress, drafts, and filters", () => {

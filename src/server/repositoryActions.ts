@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { getFileDiff } from "./git.js";
+import { getFileDiff, headDiffArgs } from "./git.js";
 import {
   imageMimeType,
   type DiffWhitespaceMode,
@@ -202,7 +202,9 @@ export function readImageSide(
 ): Buffer | null {
   let diff: string;
   try {
-    const diffArgs = session.headPaths.has(path) ? ["HEAD"] : session.diffArgs;
+    const diffArgs = session.headPaths.has(path)
+      ? headDiffArgs(session.diffArgs)
+      : session.diffArgs;
     diff = getFileDiff(session.repoRoot, diffArgs, path, whitespaceMode);
   } catch {
     return null;

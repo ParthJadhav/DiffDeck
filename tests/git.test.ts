@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { processPatch } from "@pierre/diffs";
-import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -12,6 +12,7 @@ import {
   getRawDiffAsync,
   resolveRepoRoot,
 } from "../src/server/git.js";
+import { rootDiffArgs } from "../src/server/pathspecs.js";
 import { readImageSide } from "../src/server/repositoryActions.js";
 
 const tempRepos: string[] = [];
@@ -291,6 +292,11 @@ describe("buildDiffSession", () => {
     expect(theirs.files.filter((f) => f.path === "resolved.txt")).toHaveLength(1);
     expect(theirs.fileDiffs.get("resolved.txt")?.deletionLines.join("")).toBe("incoming\n");
 
+    // The reviewer's other options still apply.
+    expect(
+      buildDiffSession(repo, repo, ["-R"]).files.find((f) => f.path === "resolved.txt"),
+    ).toMatchObject({ additions: 0, deletions: 1 });
+
     // A commit range and a pathspec do not cover the working tree's conflicts.
     expect(buildDiffSession(repo, repo, ["main~1", "main"]).files.map((f) => f.path)).not.toContain(
       "a-normal.txt",
@@ -311,12 +317,57 @@ describe("buildDiffSession", () => {
     expect(paths(["--", "a.ts"])).toEqual(["src/a.ts"]);
     expect(paths(["--", "src/a.ts"])).toEqual([]);
     expect(paths([])).toEqual(["src/a.ts"]);
+  });
 
-    const scope = (args: string[]) => buildDiffSession(repo, folder, args).pathspecDirectory;
-    expect(scope(["--", "a.ts"])).toBe("src");
-    expect(scope(["a.ts"])).toBe("src");
-    expect(scope(["HEAD"])).toBeUndefined();
-    expect(buildDiffSession(repo, repo, ["--", "src/a.ts"]).pathspecDirectory).toBeUndefined();
+  test("rewrites pathspecs so that Git selects the same files from the root", () => {
+    const repo = mkdtempSync(join(tmpdir(), "diffdeck-pathspecs-"));
+    tempRepos.push(repo);
+    runGit(repo, ["init", "-q", "-b", "main"]);
+    const files = ["a.txt", "lib/d.txt", "app/i/a.txt"];
+    for (const folder of ["src", "app/[id]"]) {
+      files.push(`${folder}/a.txt`, `${folder}/b.txt`, `${folder}/in/c.txt`);
+    }
+    for (const file of files) {
+      mkdirSync(dirname(join(repo, file)), { recursive: true });
+      writeFileSync(join(repo, file), "base\n");
+    }
+    runGit(repo, ["add", "."]);
+    runGit(repo, ["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qm", "base"]);
+    for (const file of files) writeFileSync(join(repo, file), "changed\n");
+
+    const forms = [
+      ["--", "a.txt"],
+      ["--", "."],
+      ["--", "../a.txt", "in/"],
+      ["--", "*.txt"],
+      ["--", ":!a.txt"],
+      ["--", ":^in"],
+      ["--", ":/a.txt"],
+      ["--", ":(top)lib"],
+      ["--", ":(exclude)in"],
+      ["--", ":(top,exclude)src"],
+      ["--", ":(glob)*.txt"],
+      ["--", ":(glob)*.txt", ":!b.txt"],
+      ["--", join(repo, "lib")],
+      ["a.txt"],
+      ["HEAD", "in"],
+      ["HEAD", "a.txt", "b.txt"],
+      ["HEAD"],
+      [],
+    ];
+    const names = (directory: string, args: string[]) =>
+      runGit(directory, ["diff", "--name-only", ...args]);
+    for (const folder of ["src", "app/[id]"]) {
+      const directory = join(repo, folder);
+      for (const args of forms) {
+        const rewritten = rootDiffArgs(repo, directory, args);
+        expect({ args, files: names(repo, rewritten) }).toEqual({
+          args,
+          files: names(directory, args),
+        });
+      }
+    }
+    expect(rootDiffArgs(repo, repo, ["--", "a.txt"])).toEqual(["--", "a.txt"]);
   });
 
   test("shows both sides of a conflicted image that has been replaced", () => {
