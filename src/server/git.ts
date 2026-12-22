@@ -635,12 +635,16 @@ function hasMergeConflictMarkers(contents: string): boolean {
   );
 }
 
-function readWorktreeFile(repoRoot: string, path: string): string | null {
+function readWorktreeFile(
+  repoRoot: string,
+  path: string,
+  encoding: "utf8" | "latin1" = "utf8",
+): string | null {
   const absolutePath = join(repoRoot, path);
   if (!existsSync(absolutePath)) return null;
   try {
-    if (lstatSync(absolutePath).isSymbolicLink()) return readlinkSync(absolutePath, "utf8");
-    return readFileSync(absolutePath, "utf8");
+    if (lstatSync(absolutePath).isSymbolicLink()) return readlinkSync(absolutePath, encoding);
+    return readFileSync(absolutePath, encoding);
   } catch {
     return null;
   }
@@ -794,7 +798,7 @@ function findResolvedConflicts(
 /** Git prints the same combined diff for every resolution, so watching needs the files too. */
 export function resolvedConflictsChanged(repoRoot: string, session: DiffSession): boolean {
   return [...session.headPaths].some(
-    ([path, contents]) => readWorktreeFile(repoRoot, path) !== contents,
+    ([path, contents]) => readWorktreeFile(repoRoot, path, "latin1") !== contents,
   );
 }
 
@@ -1028,7 +1032,8 @@ export function buildDiffSessionFromRawDiff(
     currentDirectory: currentDirectoryDisplay,
     diffArgs,
     files,
-    headPaths: new Map(headPaths.map((path) => [path, readWorktreeFile(repoRoot, path)])),
+    // latin1 keeps every byte, so two versions of an image never look the same.
+    headPaths: new Map(headPaths.map((path) => [path, readWorktreeFile(repoRoot, path, "latin1")])),
     commits,
     fileDiffs,
     unresolvedFiles,

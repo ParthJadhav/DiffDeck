@@ -306,6 +306,10 @@ describe("buildDiffSession", () => {
 
     expect(headDiffArgs(["-S", "--ours", "--ours"])).toEqual(["-S", "--ours", "HEAD"]);
 
+    expect(buildDiffSession(repo, repo, ["café.txt"]).files).toMatchObject([
+      { path: "café.txt", hasMergeConflicts: true },
+    ]);
+
     // A commit range and a pathspec do not cover the working tree's conflicts.
     expect(buildDiffSession(repo, repo, ["main~1", "main"]).files.map((f) => f.path)).not.toContain(
       "a-normal.txt",
@@ -405,6 +409,13 @@ describe("buildDiffSession", () => {
       "--",
       ":(prefix:14)日本語[id]/a.txt",
     ]);
+    expect(rootDiffArgs(repo, join(repo, "src"), ["--", ":(icase)../src/a.txt"])).toEqual([
+      "--",
+      ":(icase)src/a.txt",
+    ]);
+    // Paths given without "--" are told apart from revisions, at the root as well.
+    expect(rootDiffArgs(repo, repo, ["HEAD", "a.txt"])).toEqual(["HEAD", "--", "a.txt"]);
+    expect(rootDiffArgs(repo, join(repo, "src"), ["*.txt"])).toEqual(["--", "src/*.txt"]);
     // "a.txt" is the value of -O here, not a path to review.
     expect(rootDiffArgs(repo, join(repo, "src"), ["-O", "a.txt"])).toEqual(["-O", "a.txt"]);
     // -R is the text being searched for here, not a reversed diff.

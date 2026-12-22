@@ -695,6 +695,12 @@ describe("git diff source", () => {
     expect(source.current().files).toMatchObject([{ path: "a.txt", additions: 1, deletions: 1 }]);
     expect(await source.poll()).toBeNull();
 
+    // Neither byte is valid UTF-8 on its own, so decoding would make them look alike.
+    for (const byte of [0x80, 0x81]) {
+      writeFileSync(join(repo, "a.txt"), Buffer.from([byte, 0]));
+      expect(await source.poll()).not.toBeNull();
+    }
+
     // Taking the other side leaves nothing to review against HEAD, only the decision to stage.
     write("current\n");
     expect((await source.poll())?.files).toMatchObject([{ additions: 0, deletions: 0 }]);

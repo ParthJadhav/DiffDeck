@@ -57,7 +57,8 @@ export function headDiffArgs(diffArgs: readonly string[]): string[] {
 /**
  * Git resolves pathspecs from the folder it runs in, while DiffDeck reads,
  * writes and stores files relative to the repository root. Rewriting the
- * reviewer's pathspecs once lets every later step run from the root.
+ * reviewer's pathspecs once lets every later step run from the root. The paths
+ * always end up behind "--", so later steps can tell them from revisions.
  */
 export function rootDiffArgs(
   repoRoot: string,
@@ -65,7 +66,7 @@ export function rootDiffArgs(
   diffArgs: readonly string[],
 ): string[] {
   const folder = relative(repoRoot, currentDirectory).split(sep).join("/");
-  if (folder === "" || folder.startsWith("..")) return [...diffArgs];
+  if (folder.startsWith("..")) return [...diffArgs];
 
   const separator = diffArgs.indexOf("--");
   // Without "--", the first argument that names a file rather than a revision starts the paths.
@@ -75,7 +76,7 @@ export function rootDiffArgs(
           (argument, index) =>
             !argument.startsWith("-") &&
             !isOptionValue(diffArgs, index) &&
-            existsSync(join(currentDirectory, argument)) &&
+            (existsSync(join(currentDirectory, argument)) || /^:|[*?[]/.test(argument)) &&
             !isRevision(repoRoot, argument),
         )
       : separator + 1;
@@ -105,11 +106,24 @@ function rootPathspec(folder: string, pathspec: string): string {
   const target = posix.join(folder, path);
   // The folder's own name is never a pattern, even when it is app/[id], and keeps its case.
   if (/[*?[\\]/.test(folder) || magic.includes("icase")) {
-    const prefix = `${folder}/`;
-    let literal = 0;
-    while (literal < prefix.length && prefix[literal] === target[literal]) literal += 1;
-    // Git counts the prefix in bytes.
-    magic.push(`prefix:${Buffer.byteLength(prefix.slice(0, literal))}`);
+    const literal = Buffer.byteLength(survivingFolder(folder, path));
+    if (literal > 0) magic.push(`prefix:${Math.min(literal, Buffer.byteLength(target))}`);
   }
   return magic.length === 0 ? target : `:(${magic.join(",")})${target}`;
+}
+
+/** The leading part of the folder that "../" in the path does not climb out of. */
+function survivingFolder(folder: string, path: string): string {
+  const parts = folder.split("/");
+  let depth = parts.length;
+  let lowest = depth;
+  for (const part of path.split("/")) {
+    if (part === "..") depth -= 1;
+    else if (part !== "" && part !== ".") depth += 1;
+    lowest = Math.min(lowest, depth);
+  }
+  return parts
+    .slice(0, Math.max(lowest, 0))
+    .map((part) => `${part}/`)
+    .join("");
 }
