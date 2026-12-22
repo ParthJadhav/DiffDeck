@@ -14,6 +14,12 @@ import { buildCacheKey } from "./cacheKey.js";
 // real-world diffs (huge lockfiles, generated code, binary patches). Allow up
 // to 512 MB so a single oversized file doesn't break the whole session.
 const GIT_MAX_BUFFER = 512 * 1024 * 1024;
+/**
+ * Git reads a path argument as a glob, so `app/[id]/page.tsx` also matches
+ * `app/i/page.tsx`. Every command given a path from the review needs this
+ * global option, or it reads or writes files the reviewer did not choose.
+ */
+export const LITERAL_PATHS = "--literal-pathspecs";
 const DIFF_GIT_PREFIX = "diff --git ";
 const PARSER_PATH_PREFIX = ".diffdeck-parser-path";
 
@@ -174,7 +180,10 @@ export function getFileDiff(
   const separator = diffArgs.indexOf("--");
   const diffOptions = separator === -1 ? diffArgs : diffArgs.slice(0, separator);
   const pathspec = typeof paths === "string" ? [paths] : paths;
-  return runGit(repoRoot, gitDiffArgs([...diffOptions, "--", ...pathspec], whitespaceMode));
+  return runGit(repoRoot, [
+    LITERAL_PATHS,
+    ...gitDiffArgs([...diffOptions, "--", ...pathspec], whitespaceMode),
+  ]);
 }
 
 function decodeGitQuotedPathToken(input: string, startIndex: number): GitPathToken | null {
