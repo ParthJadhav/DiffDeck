@@ -6,6 +6,7 @@ import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { join, relative } from "node:path";
 import { execFile, spawnSync } from "node:child_process";
 import {
+  hasOption,
   hasRevision,
   headDiffArgs,
   optionsOf,
@@ -142,7 +143,7 @@ function gitDiffArgs(
   whitespaceMode: DiffWhitespaceMode = "normal",
 ): string[] {
   // -R swaps the prefixes along with the sides; the parser expects a/ first.
-  const reversed = optionsOf(diffArgs).includes("-R");
+  const reversed = hasOption(diffArgs, "-R");
   return [
     "-c",
     "core.quotePath=false",
@@ -750,8 +751,7 @@ function hydrateFileDiff(
 }
 
 function getComparison(diffArgs: readonly string[]): "cached" | "revision" | "worktree" {
-  const options = optionsOf(diffArgs);
-  if (options.includes("--cached") || options.includes("--staged")) return "cached";
+  if (hasOption(diffArgs, "--cached") || hasOption(diffArgs, "--staged")) return "cached";
   return hasRevision(diffArgs) ? "revision" : "worktree";
 }
 
@@ -789,6 +789,13 @@ function findResolvedConflicts(
     const contents = readWorktreeFile(repoRoot, path);
     return contents == null || !hasMergeConflictMarkers(contents);
   });
+}
+
+/** Git prints the same combined diff for every resolution, so watching needs the files too. */
+export function resolvedConflictsChanged(repoRoot: string, session: DiffSession): boolean {
+  return [...session.headPaths].some(
+    ([path, contents]) => readWorktreeFile(repoRoot, path) !== contents,
+  );
 }
 
 function getHeadDiff(
@@ -1021,7 +1028,7 @@ export function buildDiffSessionFromRawDiff(
     currentDirectory: currentDirectoryDisplay,
     diffArgs,
     files,
-    headPaths: new Set(headPaths),
+    headPaths: new Map(headPaths.map((path) => [path, readWorktreeFile(repoRoot, path)])),
     commits,
     fileDiffs,
     unresolvedFiles,

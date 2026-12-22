@@ -678,6 +678,28 @@ describe("git diff source", () => {
     });
   }
 
+  test("a poll notices a conflict resolved differently", async () => {
+    const repo = createWritableRepo();
+    const write = (contents: string) => writeFileSync(join(repo, "a.txt"), contents);
+    runGit(repo, ["commit", "-qam", "base"]);
+    const base = runGit(repo, ["branch", "--show-current"]).trim();
+    runGit(repo, ["checkout", "-qb", "incoming"]);
+    write("incoming\n");
+    runGit(repo, ["commit", "-qam", "incoming"]);
+    runGit(repo, ["checkout", "-q", base]);
+    write("current\n");
+    runGit(repo, ["commit", "-qam", "current"]);
+    spawnSync("git", ["-C", repo, "merge", "incoming"]);
+    write("incoming\n");
+    const source = gitSource(repo);
+    expect(source.current().files).toMatchObject([{ path: "a.txt", additions: 1, deletions: 1 }]);
+    expect(await source.poll()).toBeNull();
+
+    // Taking the other side leaves nothing to review against HEAD, only the decision to stage.
+    write("current\n");
+    expect((await source.poll())?.files).toMatchObject([{ additions: 0, deletions: 0 }]);
+  });
+
   test("a poll publishes a changed diff once and ignores an unchanged one", async () => {
     const repo = createWritableRepo();
     const source = gitSource(repo);

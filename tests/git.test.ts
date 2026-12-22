@@ -394,6 +394,18 @@ describe("buildDiffSession", () => {
       }
     }
     expect(rootDiffArgs(repo, repo, ["--", "a.txt"])).toEqual(["--", "a.txt"]);
+    // Only the reviewer's own path ignores case, not the folder in front of it.
+    expect(rootDiffArgs(repo, join(repo, "src"), ["--", ":(icase)a.txt"])).toEqual([
+      "--",
+      ":(icase,prefix:4)src/a.txt",
+    ]);
+    // "a.txt" is the value of -O here, not a path to review.
+    expect(rootDiffArgs(repo, join(repo, "src"), ["-O", "a.txt"])).toEqual(["-O", "a.txt"]);
+    // -R is the text being searched for here, not a reversed diff.
+    writeFileSync(join(repo, "a.txt"), "-R\n");
+    expect(buildDiffSession(repo, repo, ["-S", "-R"]).files.map((file) => file.path)).toEqual([
+      "a.txt",
+    ]);
   });
 
   test("shows both sides of a conflicted image that has been replaced", () => {

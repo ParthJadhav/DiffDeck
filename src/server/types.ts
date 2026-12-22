@@ -9,7 +9,7 @@ export interface DiffSession {
   files: DiffFileSummary[];
   commits: DiffCommit[];
   /** Resolved conflicts, shown against HEAD because `diffArgs` has no ordinary patch for them. */
-  headPaths: ReadonlySet<string>;
+  headPaths: ReadonlyMap<string, string | null>;
   fileDiffs: Map<string, FileDiffMetadata>;
   unresolvedFiles: Map<string, string>;
   rawDiff: string;

@@ -25,6 +25,11 @@ function isOptionValue(diffArgs: readonly string[], index: number): boolean {
   );
 }
 
+export function hasOption(diffArgs: readonly string[], name: string): boolean {
+  const options = optionsOf(diffArgs);
+  return options.some((option, index) => option === name && !isOptionValue(options, index));
+}
+
 /** Whether these arguments name a revision, such as main or HEAD~2..HEAD. */
 export function hasRevision(diffArgs: readonly string[]): boolean {
   const options = optionsOf(diffArgs);
@@ -97,8 +102,8 @@ function rootPathspec(folder: string, pathspec: string): string {
   if (pathspec === ":" || magic.includes("top") || isAbsolute(path)) return pathspec;
 
   const target = posix.join(folder, path);
-  // The folder's own name is never a pattern, even when it is app/[id].
-  if (/[*?[\\]/.test(folder)) {
+  // The folder's own name is never a pattern, even when it is app/[id], and keeps its case.
+  if (/[*?[\\]/.test(folder) || magic.includes("icase")) {
     const prefix = `${folder}/`;
     let literal = 0;
     while (literal < prefix.length && prefix[literal] === target[literal]) literal += 1;

@@ -1,4 +1,9 @@
-import { buildDiffSessionFromRawDiff, getRawDiff, getRawDiffAsync } from "./git.js";
+import {
+  buildDiffSessionFromRawDiff,
+  getRawDiff,
+  getRawDiffAsync,
+  resolvedConflictsChanged,
+} from "./git.js";
 import { rootDiffArgs } from "./pathspecs.js";
 import type { DiffWhitespaceMode } from "./protocol.js";
 import type { DiffSession } from "./types.js";
@@ -57,7 +62,8 @@ export function createGitDiffSource({
     poll: async () => {
       const started = generation;
       const rawDiff = await getRawDiffAsync(repoRoot, diffArgs, whitespaceMode);
-      if (generation !== started || rawDiff === session.rawDiff) return null;
+      if (generation !== started) return null;
+      if (rawDiff === session.rawDiff && !resolvedConflictsChanged(repoRoot, session)) return null;
       const previousSnapshotId = session.snapshotId;
       const next = install(build(rawDiff));
       return next.snapshotId === previousSnapshotId ? null : next;
