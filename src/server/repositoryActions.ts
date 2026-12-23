@@ -113,11 +113,12 @@ export function applyWriteAction(
     // The restore below overwrites the working copy, and a staged review never
     // showed its unstaged changes. `git diff` would miss an untracked or ignored
     // file recreated at a path the index no longer has.
-    const pathspecs = restoreTargetPathspecs(session.repoRoot, paths);
+    const ignoreCase = isCaseInsensitive(session.repoRoot);
+    const magic = ignoreCase ? ":(literal,icase)" : ":(literal)";
+    const pathspecs = paths.map((target) => `${magic}${target}`);
+    const gitArgs = ["-C", session.repoRoot, "-c", `core.ignorecase=${ignoreCase}`, MAGIC_PATHS];
     const listArgs = ["ls-files", "--modified", "--deleted", "--others", "-z", "--", ...pathspecs];
-    const unstaged = spawnSync("git", ["-C", session.repoRoot, MAGIC_PATHS, ...listArgs], {
-      encoding: "utf8",
-    });
+    const unstaged = spawnSync("git", [...gitArgs, ...listArgs], { encoding: "utf8" });
     if (unstaged.status !== 0) {
       return {
         ok: false,
@@ -154,17 +155,12 @@ export function applyWriteAction(
 }
 
 /**
- * Pathspecs for every name a restore of `paths` would overwrite. On a
- * case-insensitive volume that includes the same name in another capitalization.
+ * Whether names that differ only in capitalization are one file in this checkout, so
+ * that restoring one overwrites the other. Probes the volume, because `core.ignorecase`
+ * can be wrong for it. Assumes they are one file when there is no `.git` to probe.
  */
-function restoreTargetPathspecs(repoRoot: string, paths: string[]): string[] {
-  const ignoreCase = spawnSync(
-    "git",
-    ["-C", repoRoot, "config", "--type=bool", "--get", "core.ignorecase"],
-    { encoding: "utf8" },
-  );
-  const magic = ignoreCase.stdout?.trim() === "true" ? ":(literal,icase)" : ":(literal)";
-  return paths.map((path) => `${magic}${path}`);
+function isCaseInsensitive(repoRoot: string): boolean {
+  return existsSync(join(repoRoot, ".GIT")) || !existsSync(join(repoRoot, ".git"));
 }
 
 /**

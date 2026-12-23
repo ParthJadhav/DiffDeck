@@ -629,10 +629,11 @@ describe("server capabilities", () => {
     });
   }
 
-  test("refuses to revert a staged rename over a file recreated with different capitalization", async () => {
+  test("protects a file recreated with different capitalization only where it is the same file", async () => {
     const repo = createWritableRepo();
-    // Git sets this itself on a case-insensitive volume, where both names are one file.
-    runGit(repo, ["config", "core.ignorecase", "true"]);
+    // The volume decides whether both names are one file, whatever this setting says.
+    const caseInsensitive = existsSync(join(repo, "A.txt"));
+    runGit(repo, ["config", "core.ignorecase", String(!caseInsensitive)]);
     runGit(repo, ["restore", "a.txt"]);
     runGit(repo, ["mv", "a.txt", "renamed.txt"]);
     writeFileSync(join(repo, "A.txt"), "recreated\n");
@@ -641,16 +642,39 @@ describe("server capabilities", () => {
     const server = await startServer(source, 0, "127.0.0.1", { write: true });
     servers.push(server);
 
-    const refused = await postWrite(server, source, { action: "revert", path: "renamed.txt" });
-    expect(refused.status).toBe(422);
-    expect(await refused.text()).toContain("A.txt has unstaged changes");
-    expect(readFileSync(join(repo, "A.txt"), "utf8")).toBe("recreated\n");
-    expect(runGit(repo, ["ls-files", "--stage"])).toBe(index);
-
-    rmSync(join(repo, "A.txt"));
+    if (caseInsensitive) {
+      const refused = await postWrite(server, source, { action: "revert", path: "renamed.txt" });
+      expect(refused.status).toBe(422);
+      expect(await refused.text()).toContain("A.txt has unstaged changes");
+      expect(readFileSync(join(repo, "A.txt"), "utf8")).toBe("recreated\n");
+      expect(runGit(repo, ["ls-files", "--stage"])).toBe(index);
+      rmSync(join(repo, "A.txt"));
+    }
     const reverted = await postWrite(server, source, { action: "revert", path: "renamed.txt" });
     expect(reverted.status).toBe(200);
     expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("old\n");
+    if (!caseInsensitive) {
+      expect(readFileSync(join(repo, "A.txt"), "utf8")).toBe("recreated\n");
+    }
+  });
+
+  test("refuses to revert a capitalization rename over a separate file at the old path", async () => {
+    const repo = createWritableRepo();
+    if (existsSync(join(repo, "A.txt"))) return; // Both names are one file here.
+    runGit(repo, ["config", "core.ignorecase", "true"]);
+    runGit(repo, ["restore", "a.txt"]);
+    runGit(repo, ["mv", "a.txt", "A.txt"]);
+    writeFileSync(join(repo, "a.txt"), "recreated\n");
+    const index = runGit(repo, ["ls-files", "--stage"]);
+    const source = gitSource(repo, ["--cached"]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const refused = await postWrite(server, source, { action: "revert", path: "A.txt" });
+    expect(refused.status).toBe(422);
+    expect(await refused.text()).toContain("a.txt has unstaged changes");
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("recreated\n");
+    expect(runGit(repo, ["ls-files", "--stage"])).toBe(index);
   });
 
   test("reverts a staged rename that only changes capitalization", async () => {
