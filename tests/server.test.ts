@@ -487,6 +487,38 @@ describe("server capabilities", () => {
     expect(readFileSync(join(repo, "other.txt"), "utf8")).toBe("unstaged elsewhere\n");
   });
 
+  for (const flag of ["assume-unchanged", "skip-worktree"]) {
+    test(`refuses to revert a staged file whose later edit is hidden by ${flag}`, async () => {
+      const repo = createWritableRepo();
+      runGit(repo, ["add", "a.txt"]);
+      runGit(repo, ["update-index", `--${flag}`, "a.txt"]);
+      writeFileSync(join(repo, "a.txt"), "new\nhidden\n");
+      const index = runGit(repo, ["ls-files", "-v", "--stage"]);
+      const source = gitSource(repo, ["--cached"]);
+      const server = await startServer(source, 0, "127.0.0.1", { write: true });
+      servers.push(server);
+
+      const refused = await postWrite(server, source, { action: "revert", path: "a.txt" });
+      expect(refused.status).toBe(422);
+      expect(await refused.text()).toContain("a.txt has unstaged changes");
+      expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("new\nhidden\n");
+      expect(runGit(repo, ["ls-files", "-v", "--stage"])).toBe(index);
+    });
+  }
+
+  test("reverts a staged file marked assume-unchanged that has no later edit", async () => {
+    const repo = createWritableRepo();
+    runGit(repo, ["add", "a.txt"]);
+    runGit(repo, ["update-index", "--assume-unchanged", "a.txt"]);
+    const source = gitSource(repo, ["--cached"]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const reverted = await postWrite(server, source, { action: "revert", path: "a.txt" });
+    expect(reverted.status).toBe(200);
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("old\n");
+  });
+
   for (const ignored of [false, true]) {
     const kind = ignored ? "ignored" : "untracked";
     test(`refuses to revert a staged rename over an ${kind} file at the old path`, async () => {

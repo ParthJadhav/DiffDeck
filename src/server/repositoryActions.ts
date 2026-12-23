@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { getFileDiff, LITERAL_PATHS } from "./git.js";
@@ -120,7 +120,12 @@ export function applyWriteAction(
         error: unstaged.stderr || `Unable to check ${path} for unstaged changes.`,
       };
     }
-    const [changed] = unstaged.stdout.split("\0");
+    let changed: string | undefined;
+    try {
+      changed = unstaged.stdout.split("\0")[0] || findHiddenEdit(session.repoRoot, paths);
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
     if (changed) {
       return {
         ok: false,
@@ -142,6 +147,38 @@ export function applyWriteAction(
   return result.status === 0
     ? { ok: true }
     : { ok: false, error: result.stderr || `Unable to ${action} ${path}.` };
+}
+
+/**
+ * `ls-files --modified` trusts the assume-unchanged and skip-worktree flags, so
+ * a flagged file's content has to be compared with the index directly.
+ */
+function findHiddenEdit(repoRoot: string, paths: string[]): string | undefined {
+  const git = (args: string[], input?: Buffer) => {
+    const result = spawnSync("git", ["-C", repoRoot, LITERAL_PATHS, ...args], { input });
+    if (result.status !== 0) {
+      throw new Error(result.stderr?.toString() || "Unable to check for unstaged changes.");
+    }
+    return result.stdout.toString();
+  };
+  for (const entry of git(["ls-files", "-v", "--stage", "-z", "--", ...paths]).split("\0")) {
+    // `-v` tags skip-worktree entries "S" and lowercases assume-unchanged ones.
+    const match = entry.match(/^([a-zS]) \d+ ([0-9a-f]+) \d\t(.+)$/s);
+    if (match == null) continue;
+    const [, tag, objectId, path] = match;
+    const target = resolve(repoRoot, path!);
+    const stats = lstatSync(target, { throwIfNoEntry: false });
+    if (stats == null) {
+      // A sparse checkout leaves skip-worktree files out of the working copy.
+      if (tag!.toUpperCase() === "S") continue;
+      return path;
+    }
+    const hash = stats.isSymbolicLink()
+      ? git(["hash-object", "--stdin"], readlinkSync(target, { encoding: "buffer" }))
+      : git(["hash-object", "--stdin", `--path=${path}`], readFileSync(target));
+    if (hash.trim() !== objectId) return path;
+  }
+  return undefined;
 }
 
 function capitalize(value: string): string {
