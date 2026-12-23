@@ -106,6 +106,28 @@ export function applyWriteAction(
   const summary = session.files.find((file) => file.path === path);
   const paths =
     summary?.prevPath != null && summary.prevPath !== path ? [path, summary.prevPath] : [path];
+  if (mode === "cached" && action === "revert") {
+    // The restore below overwrites the working copy, and a staged review never
+    // showed its unstaged changes. `git diff` would miss an untracked or ignored
+    // file recreated at a path the index no longer has.
+    const listArgs = ["ls-files", "--modified", "--deleted", "--others", "-z", "--", ...paths];
+    const unstaged = spawnSync("git", ["-C", session.repoRoot, LITERAL_PATHS, ...listArgs], {
+      encoding: "utf8",
+    });
+    if (unstaged.status !== 0) {
+      return {
+        ok: false,
+        error: unstaged.stderr || `Unable to check ${path} for unstaged changes.`,
+      };
+    }
+    const [changed] = unstaged.stdout.split("\0");
+    if (changed) {
+      return {
+        ok: false,
+        error: `${changed} has unstaged changes this review does not show. Nothing was reverted. Stage or discard them first.`,
+      };
+    }
+  }
   const args =
     action === "stage"
       ? ["add", "--", ...paths]

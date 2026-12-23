@@ -461,6 +461,54 @@ describe("server capabilities", () => {
     expect(runGit(repo, ["diff"])).toBe("");
   });
 
+  test("refuses to revert a staged file that was edited again without staging", async () => {
+    const repo = createWritableRepo();
+    writeFileSync(join(repo, "other.txt"), "old\n");
+    runGit(repo, ["add", "other.txt"]);
+    runGit(repo, ["commit", "-qm", "other"]);
+    runGit(repo, ["add", "a.txt"]);
+    writeFileSync(join(repo, "a.txt"), "new\nunstaged\n");
+    writeFileSync(join(repo, "other.txt"), "unstaged elsewhere\n");
+    const source = gitSource(repo, ["--cached"]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const refused = await postWrite(server, source, { action: "revert", path: "a.txt" });
+    expect(refused.status).toBe(422);
+    expect(await refused.text()).toContain("a.txt has unstaged changes");
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("new\nunstaged\n");
+    expect(runGit(repo, ["show", ":a.txt"])).toBe("new\n");
+
+    // Without its own unstaged edit the file reverts; other files do not block it.
+    writeFileSync(join(repo, "a.txt"), "new\n");
+    const reverted = await postWrite(server, source, { action: "revert", path: "a.txt" });
+    expect(reverted.status).toBe(200);
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("old\n");
+    expect(readFileSync(join(repo, "other.txt"), "utf8")).toBe("unstaged elsewhere\n");
+  });
+
+  for (const ignored of [false, true]) {
+    const kind = ignored ? "ignored" : "untracked";
+    test(`refuses to revert a staged rename over an ${kind} file at the old path`, async () => {
+      const repo = createWritableRepo();
+      runGit(repo, ["restore", "a.txt"]);
+      runGit(repo, ["mv", "a.txt", "renamed.txt"]);
+      writeFileSync(join(repo, "a.txt"), "recreated\n");
+      if (ignored) writeFileSync(join(repo, ".git/info/exclude"), "a.txt\n");
+      const index = runGit(repo, ["ls-files", "--stage"]);
+      const source = gitSource(repo, ["--cached"]);
+      const server = await startServer(source, 0, "127.0.0.1", { write: true });
+      servers.push(server);
+
+      const response = await postWrite(server, source, { action: "revert", path: "renamed.txt" });
+      expect(response.status).toBe(422);
+      expect(await response.text()).toContain("a.txt has unstaged changes");
+      expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("recreated\n");
+      expect(readFileSync(join(repo, "renamed.txt"), "utf8")).toBe("old\n");
+      expect(runGit(repo, ["ls-files", "--stage"])).toBe(index);
+    });
+  }
+
   test("reverts exactly one displayed cached hunk from the index and worktree", async () => {
     const repo = createMultiHunkRepo();
     runGit(repo, ["add", "many.txt"]);
