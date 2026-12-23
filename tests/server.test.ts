@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -517,6 +518,59 @@ describe("server capabilities", () => {
     const reverted = await postWrite(server, source, { action: "revert", path: "a.txt" });
     expect(reverted.status).toBe(200);
     expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("old\n");
+  });
+
+  for (const kind of ["symlink", "pipe"] as const) {
+    // A pipe would block the server if its content were read; Windows has neither.
+    test.skipIf(process.platform === "win32")(
+      `refuses to revert a staged file marked assume-unchanged that became a ${kind}`,
+      async () => {
+        const repo = createWritableRepo();
+        const file = join(repo, "a.txt");
+        // The symlink has the same bytes as the staged file; only its type differs.
+        writeFileSync(file, kind === "symlink" ? "target.txt" : Buffer.from([0, 1, 2]));
+        runGit(repo, ["add", "a.txt"]);
+        runGit(repo, ["update-index", "--assume-unchanged", "a.txt"]);
+        rmSync(file);
+        if (kind === "symlink") symlinkSync("target.txt", file);
+        else expect(spawnSync("mkfifo", [file]).status).toBe(0);
+        const index = runGit(repo, ["ls-files", "-v", "--stage"]);
+        const source = gitSource(repo, ["--cached"]);
+        const server = await startServer(source, 0, "127.0.0.1", { write: true });
+        servers.push(server);
+
+        const refused = await postWrite(server, source, { action: "revert", path: "a.txt" });
+        expect(refused.status).toBe(422);
+        expect(await refused.text()).toContain("a.txt has unstaged changes");
+        const stats = lstatSync(file);
+        expect(kind === "symlink" ? stats.isSymbolicLink() : stats.isFIFO()).toBe(true);
+        expect(runGit(repo, ["ls-files", "-v", "--stage"])).toBe(index);
+      },
+    );
+  }
+
+  test("reverts a staged submodule pointer marked assume-unchanged", async () => {
+    const repo = createWritableRepo();
+    const submodule = createWritableRepo();
+    runGit(submodule, ["restore", "a.txt"]);
+    runGit(repo, ["clone", "-q", submodule, "sub"]);
+    runGit(repo, ["add", "sub"]);
+    runGit(repo, ["commit", "-qm", "submodule"]);
+    const committed = runGit(repo, ["rev-parse", "HEAD:sub"]);
+    const checkout = join(repo, "sub");
+    const identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
+    runGit(checkout, [...identity, "commit", "-q", "--allow-empty", "-m", "next"]);
+    const checkedOut = runGit(checkout, ["rev-parse", "HEAD"]);
+    runGit(repo, ["add", "sub"]);
+    runGit(repo, ["update-index", "--assume-unchanged", "sub"]);
+    const source = gitSource(repo, ["--cached", "--submodule=short"]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const reverted = await postWrite(server, source, { action: "revert", path: "sub" });
+    expect(reverted.status).toBe(200);
+    expect(runGit(repo, ["rev-parse", ":sub"])).toBe(committed);
+    expect(runGit(checkout, ["rev-parse", "HEAD"])).toBe(checkedOut);
   });
 
   for (const ignored of [false, true]) {

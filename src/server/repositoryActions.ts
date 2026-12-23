@@ -1,5 +1,6 @@
-import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { getFileDiff, LITERAL_PATHS } from "./git.js";
 import {
@@ -151,34 +152,44 @@ export function applyWriteAction(
 
 /**
  * `ls-files --modified` trusts the assume-unchanged and skip-worktree flags, so
- * a flagged file's content has to be compared with the index directly.
+ * flagged files are checked again against a temporary index without the flags.
  */
 function findHiddenEdit(repoRoot: string, paths: string[]): string | undefined {
-  const git = (args: string[], input?: Buffer) => {
-    const result = spawnSync("git", ["-C", repoRoot, LITERAL_PATHS, ...args], { input });
+  const git = (args: string[], indexFile?: string, input?: string) => {
+    const result = spawnSync("git", ["-C", repoRoot, LITERAL_PATHS, ...args], {
+      encoding: "utf8",
+      env: indexFile == null ? process.env : { ...process.env, GIT_INDEX_FILE: indexFile },
+      input,
+      maxBuffer: Infinity,
+    });
     if (result.status !== 0) {
-      throw new Error(result.stderr?.toString() || "Unable to check for unstaged changes.");
+      throw new Error(result.stderr || "Unable to check for unstaged changes.");
     }
-    return result.stdout.toString();
+    return result.stdout;
   };
-  for (const entry of git(["ls-files", "-v", "--stage", "-z", "--", ...paths]).split("\0")) {
+  const flagged = git(["ls-files", "-v", "-z", "--", ...paths])
+    .split("\0")
     // `-v` tags skip-worktree entries "S" and lowercases assume-unchanged ones.
-    const match = entry.match(/^([a-zS]) \d+ ([0-9a-f]+) \d\t(.+)$/s);
-    if (match == null) continue;
-    const [, tag, objectId, path] = match;
-    const target = resolve(repoRoot, path!);
-    const stats = lstatSync(target, { throwIfNoEntry: false });
-    if (stats == null) {
-      // A sparse checkout leaves skip-worktree files out of the working copy.
-      if (tag!.toUpperCase() === "S") continue;
-      return path;
-    }
-    const hash = stats.isSymbolicLink()
-      ? git(["hash-object", "--stdin"], readlinkSync(target, { encoding: "buffer" }))
-      : git(["hash-object", "--stdin", `--path=${path}`], readFileSync(target));
-    if (hash.trim() !== objectId) return path;
+    .filter((entry) => /^[a-zS] /.test(entry))
+    .map((entry) => ({ skipped: /^s/i.test(entry), path: entry.slice(2) }))
+    // A sparse checkout leaves skip-worktree files out of the working copy.
+    .filter(
+      ({ skipped, path }) =>
+        !skipped || lstatSync(resolve(repoRoot, path), { throwIfNoEntry: false }) != null,
+    )
+    .map(({ path }) => path);
+  if (flagged.length === 0) return undefined;
+
+  const tempDirectory = mkdtempSync(join(tmpdir(), "diffdeck-index-"));
+  try {
+    const indexFile = join(tempDirectory, "index");
+    const entries = git(["ls-files", "--stage", "-z"]);
+    git(["update-index", "-z", "--index-info"], indexFile, entries);
+    const listArgs = ["ls-files", "--modified", "--deleted", "-z", "--", ...flagged];
+    return git(listArgs, indexFile).split("\0")[0] || undefined;
+  } finally {
+    rmSync(tempDirectory, { recursive: true, force: true });
   }
-  return undefined;
 }
 
 function capitalize(value: string): string {
