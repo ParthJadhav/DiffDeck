@@ -1,6 +1,5 @@
 import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { getFileDiff, LITERAL_PATHS } from "./git.js";
 import {
@@ -14,6 +13,9 @@ import type { DiffSession } from "./types.js";
 
 type WriteDiffMode = "worktree" | "cached" | "readonly";
 type ActionResult = { ok: true } | { ok: false; error: string };
+
+// Lets a pathspec carry its own `:(…)` magic even if the environment disables it.
+const MAGIC_PATHS = "--no-literal-pathspecs";
 
 export function resolveAuthorizedPath(repoRoot: string, path: string): string | null {
   const root = resolve(repoRoot);
@@ -111,8 +113,9 @@ export function applyWriteAction(
     // The restore below overwrites the working copy, and a staged review never
     // showed its unstaged changes. `git diff` would miss an untracked or ignored
     // file recreated at a path the index no longer has.
-    const listArgs = ["ls-files", "--modified", "--deleted", "--others", "-z", "--", ...paths];
-    const unstaged = spawnSync("git", ["-C", session.repoRoot, LITERAL_PATHS, ...listArgs], {
+    const pathspecs = restoreTargetPathspecs(session.repoRoot, paths);
+    const listArgs = ["ls-files", "--modified", "--deleted", "--others", "-z", "--", ...pathspecs];
+    const unstaged = spawnSync("git", ["-C", session.repoRoot, MAGIC_PATHS, ...listArgs], {
       encoding: "utf8",
     });
     if (unstaged.status !== 0) {
@@ -123,7 +126,7 @@ export function applyWriteAction(
     }
     let changed: string | undefined;
     try {
-      changed = unstaged.stdout.split("\0")[0] || findHiddenEdit(session.repoRoot, paths);
+      changed = unstaged.stdout.split("\0")[0] || findHiddenEdit(session.repoRoot, pathspecs);
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
@@ -151,23 +154,39 @@ export function applyWriteAction(
 }
 
 /**
+ * Pathspecs for every name a restore of `paths` would overwrite. On a
+ * case-insensitive volume that includes the same name in another capitalization.
+ */
+function restoreTargetPathspecs(repoRoot: string, paths: string[]): string[] {
+  const ignoreCase = spawnSync(
+    "git",
+    ["-C", repoRoot, "config", "--type=bool", "--get", "core.ignorecase"],
+    { encoding: "utf8" },
+  );
+  const magic = ignoreCase.stdout?.trim() === "true" ? ":(literal,icase)" : ":(literal)";
+  return paths.map((path) => `${magic}${path}`);
+}
+
+/**
  * `ls-files --modified` trusts the assume-unchanged and skip-worktree flags, so
  * flagged files are checked again against a temporary index without the flags.
  */
-function findHiddenEdit(repoRoot: string, paths: string[]): string | undefined {
-  const git = (args: string[], indexFile?: string, input?: string) => {
-    const result = spawnSync("git", ["-C", repoRoot, LITERAL_PATHS, ...args], {
-      encoding: "utf8",
+function findHiddenEdit(repoRoot: string, pathspecs: string[]): string | undefined {
+  // Output stays in bytes: a tracked path need not be valid UTF-8.
+  const git = (args: string[], indexFile?: string, input?: Buffer) => {
+    const result = spawnSync("git", ["-C", repoRoot, ...args], {
+      encoding: "buffer",
       env: indexFile == null ? process.env : { ...process.env, GIT_INDEX_FILE: indexFile },
       input,
       maxBuffer: Infinity,
     });
     if (result.status !== 0) {
-      throw new Error(result.stderr || "Unable to check for unstaged changes.");
+      throw new Error(result.stderr?.toString() || "Unable to check for unstaged changes.");
     }
     return result.stdout;
   };
-  const flagged = git(["ls-files", "-v", "-z", "--", ...paths])
+  const flagged = git([MAGIC_PATHS, "ls-files", "-v", "-z", "--", ...pathspecs])
+    .toString()
     .split("\0")
     // `-v` tags skip-worktree entries "S" and lowercases assume-unchanged ones.
     .filter((entry) => /^[a-zS] /.test(entry))
@@ -180,13 +199,22 @@ function findHiddenEdit(repoRoot: string, paths: string[]): string | undefined {
     .map(({ path }) => path);
   if (flagged.length === 0) return undefined;
 
-  const tempDirectory = mkdtempSync(join(tmpdir(), "diffdeck-index-"));
+  // The restore itself needs the index's directory to be writable; the system
+  // temporary directory may not be.
+  const realIndex = git(["rev-parse", "--git-path", "index"])
+    .toString()
+    .replace(/\r?\n$/, "");
+  const tempDirectory = mkdtempSync(join(dirname(resolve(repoRoot, realIndex)), "diffdeck-index-"));
   try {
     const indexFile = join(tempDirectory, "index");
     const entries = git(["ls-files", "--stage", "-z"]);
     git(["update-index", "-z", "--index-info"], indexFile, entries);
     const listArgs = ["ls-files", "--modified", "--deleted", "-z", "--", ...flagged];
-    return git(listArgs, indexFile).split("\0")[0] || undefined;
+    return (
+      git([LITERAL_PATHS, ...listArgs], indexFile)
+        .toString()
+        .split("\0")[0] || undefined
+    );
   } finally {
     rmSync(tempDirectory, { recursive: true, force: true });
   }

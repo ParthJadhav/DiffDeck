@@ -5,6 +5,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -520,6 +521,39 @@ describe("server capabilities", () => {
     expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("old\n");
   });
 
+  test("reverts a flagged clean file beside an undecodable path without a temp directory", async () => {
+    const repo = createWritableRepo();
+    const path = "\uFFFD.txt";
+    writeFileSync(join(repo, path), "old\n");
+    runGit(repo, ["add", path]);
+    // This tracked path is the raw byte 0xFF, which decodes to the name above.
+    const blob = runGit(repo, ["rev-parse", "HEAD:a.txt"]).trim();
+    const entry = [Buffer.from(`100755 ${blob}\t`), Buffer.from([0xff]), Buffer.from(".txt\0")];
+    const added = spawnSync("git", ["-C", repo, "update-index", "-z", "--index-info"], {
+      input: Buffer.concat(entry),
+    });
+    expect(added.status).toBe(0);
+    runGit(repo, ["commit", "-qm", "undecodable path"]);
+    writeFileSync(join(repo, path), "new\n");
+    runGit(repo, ["add", path]);
+    runGit(repo, ["update-index", "--assume-unchanged", path]);
+    const source = gitSource(repo, ["--cached"]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const tempDirectory = process.env.TMPDIR;
+    process.env.TMPDIR = join(repo, "missing");
+    try {
+      const reverted = await postWrite(server, source, { action: "revert", path });
+      expect(reverted.status).toBe(200);
+    } finally {
+      if (tempDirectory == null) delete process.env.TMPDIR;
+      else process.env.TMPDIR = tempDirectory;
+    }
+    expect(readFileSync(join(repo, path), "utf8")).toBe("old\n");
+    expect(readdirSync(join(repo, ".git")).join("\n")).not.toContain("diffdeck-index-");
+  });
+
   for (const kind of ["symlink", "pipe"] as const) {
     // A pipe would block the server if its content were read; Windows has neither.
     test.skipIf(process.platform === "win32")(
@@ -594,6 +628,44 @@ describe("server capabilities", () => {
       expect(runGit(repo, ["ls-files", "--stage"])).toBe(index);
     });
   }
+
+  test("refuses to revert a staged rename over a file recreated with different capitalization", async () => {
+    const repo = createWritableRepo();
+    // Git sets this itself on a case-insensitive volume, where both names are one file.
+    runGit(repo, ["config", "core.ignorecase", "true"]);
+    runGit(repo, ["restore", "a.txt"]);
+    runGit(repo, ["mv", "a.txt", "renamed.txt"]);
+    writeFileSync(join(repo, "A.txt"), "recreated\n");
+    const index = runGit(repo, ["ls-files", "--stage"]);
+    const source = gitSource(repo, ["--cached"]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const refused = await postWrite(server, source, { action: "revert", path: "renamed.txt" });
+    expect(refused.status).toBe(422);
+    expect(await refused.text()).toContain("A.txt has unstaged changes");
+    expect(readFileSync(join(repo, "A.txt"), "utf8")).toBe("recreated\n");
+    expect(runGit(repo, ["ls-files", "--stage"])).toBe(index);
+
+    rmSync(join(repo, "A.txt"));
+    const reverted = await postWrite(server, source, { action: "revert", path: "renamed.txt" });
+    expect(reverted.status).toBe(200);
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("old\n");
+  });
+
+  test("reverts a staged rename that only changes capitalization", async () => {
+    const repo = createWritableRepo();
+    runGit(repo, ["config", "core.ignorecase", "true"]);
+    runGit(repo, ["restore", "a.txt"]);
+    runGit(repo, ["mv", "a.txt", "A.txt"]);
+    const source = gitSource(repo, ["--cached"]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const reverted = await postWrite(server, source, { action: "revert", path: "A.txt" });
+    expect(reverted.status).toBe(200);
+    expect(runGit(repo, ["diff", "--cached"])).toBe("");
+  });
 
   test("reverts exactly one displayed cached hunk from the index and worktree", async () => {
     const repo = createMultiHunkRepo();
