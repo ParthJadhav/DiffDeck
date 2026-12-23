@@ -115,4 +115,34 @@ describe("ReviewPacket", () => {
     );
     expect(mixed).toContain("## Review summary\n\nShip after fixes\n\nAddress these");
   });
+
+  test("keeps every note in order and marks resolved and stale ones in Markdown", () => {
+    const mixed = createReviewPacket({
+      comments: [
+        { ...packet.comments[0]!, id: "r", status: "resolved" },
+        { ...packet.comments[0]!, id: "o", status: "open" },
+        { ...packet.comments[1]!, id: "s", status: "stale" },
+      ],
+      diffArgs: [],
+      repoRoot: "/repo",
+      snapshotId: "abc",
+      totalFiles: 2,
+      viewedFiles: 0,
+    });
+    const markdown = formatReviewPacketMarkdown(mixed);
+    expect(markdown).toContain("Address these diff review comments:\n");
+    expect(markdown.split("\n").filter((line) => /^\d+\. /.test(line))).toEqual([
+      "1. src/a.ts:3 (new file) [resolved, no change needed]",
+      "2. src/a.ts:3 (new file)",
+      "3. src/b.ts (file-level note) [stale, may be outdated]",
+    ]);
+
+    const json = JSON.parse(formatReviewPacketJson(mixed));
+    expect(json.version).toBe(2);
+    expect(json.comments.map((item: { status: string }) => item.status)).toEqual([
+      "resolved",
+      "open",
+      "stale",
+    ]);
+  });
 });

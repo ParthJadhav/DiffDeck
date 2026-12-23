@@ -19,6 +19,12 @@ const intentHandoffLabels: Record<NoteIntent, string> = {
   nit: "nit, optional",
 };
 
+/** Tells the agent which notes are no longer live requests; open notes stay unmarked. */
+const statusHandoffLabels = new Map<unknown, string>([
+  ["resolved", "resolved, no change needed"],
+  ["stale", "stale, may be outdated"],
+]);
+
 export function parseNoteIntent(value: unknown): NoteIntent | undefined {
   return NOTE_INTENTS.find((intent) => intent === value);
 }
@@ -67,11 +73,15 @@ export function formatCommentExport(records: CommentExportRecord[]): string {
     const contextBlock = formatContextBlock(record);
     const intent = parseNoteIntent(record.intent);
     const intentLabel = intent ? ` [${intentHandoffLabels[intent]}]` : "";
+    const status = statusHandoffLabels.get(record.status);
+    const statusLabel = status ? ` [${status}]` : "";
 
     return [
       (isFileComment
         ? `${index + 1}. ${record.filePath} (file-level note)`
-        : `${index + 1}. ${record.filePath}:${record.lineNumber} (${sideLabel})`) + intentLabel,
+        : `${index + 1}. ${record.filePath}:${record.lineNumber} (${sideLabel})`) +
+        intentLabel +
+        statusLabel,
       "",
       "Context:",
       contextBlock,

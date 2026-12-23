@@ -145,4 +145,35 @@ describe("comment context and export", () => {
     expect(output).toContain("(context unavailable from the loaded diff)");
     expect(output.match(/\n---\n/g)).toHaveLength(2);
   });
+
+  test("marks resolved and stale notes and leaves open notes unchanged", () => {
+    const line: CommentExportRecord = {
+      body: "Rename this.",
+      contextLines: [{ content: "const a = 1;", lineNumber: 3, target: true }],
+      filePath: "src/a.ts",
+      id: "line",
+      lineNumber: 3,
+      side: "additions",
+    };
+    const file: CommentExportRecord = { ...line, contextLines: [], lineNumber: 0, scope: "file" };
+    const heading = (record: CommentExportRecord) => formatCommentExport([record]).split("\n")[2];
+
+    expect(heading({ ...line, status: "resolved" })).toBe(
+      "1. src/a.ts:3 (new file) [resolved, no change needed]",
+    );
+    expect(heading({ ...line, status: "stale" })).toBe(
+      "1. src/a.ts:3 (new file) [stale, may be outdated]",
+    );
+    expect(heading({ ...file, status: "stale" })).toBe(
+      "1. src/a.ts (file-level note) [stale, may be outdated]",
+    );
+    expect(heading({ ...line, intent: "blocking", status: "resolved" })).toBe(
+      "1. src/a.ts:3 (new file) [blocking] [resolved, no change needed]",
+    );
+
+    const unmarked = formatCommentExport([line]);
+    expect(unmarked.split("\n")[2]).toBe("1. src/a.ts:3 (new file)");
+    expect(formatCommentExport([{ ...line, status: "open" }])).toBe(unmarked);
+    expect(formatCommentExport([{ ...line, status: "archived" as never }])).toBe(unmarked);
+  });
 });

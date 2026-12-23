@@ -121,7 +121,8 @@ fixed. Edit or clear a label in Notes. Once a note has a label, choose a label i
 and use the status buttons to narrow the list further. For example, choose Blocking and Open to
 find outstanding blockers. Search the note text and file paths together. For example, `src/ retry`
 finds notes under `src/` that mention retry. Escape clears the search without changing the filters.
-The handoff still includes every note and its label.
+The handoff still includes every note and its label. In Markdown, resolved notes are marked as
+needing no change and stale notes as possibly outdated.
 
 After the diff changes, a review summary is left out
 of the packet until you keep or edit it. Before handoff, expand Preview exact packet to
