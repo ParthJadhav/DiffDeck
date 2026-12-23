@@ -14,9 +14,6 @@ import type { DiffSession } from "./types.js";
 type WriteDiffMode = "worktree" | "cached" | "readonly";
 type ActionResult = { ok: true } | { ok: false; error: string };
 
-// Lets a pathspec carry its own `:(…)` magic even if the environment disables it.
-const MAGIC_PATHS = "--no-literal-pathspecs";
-
 export function resolveAuthorizedPath(repoRoot: string, path: string): string | null {
   const root = resolve(repoRoot);
   const target = resolve(root, path);
@@ -111,23 +108,10 @@ export function applyWriteAction(
     summary?.prevPath != null && summary.prevPath !== path ? [path, summary.prevPath] : [path];
   if (mode === "cached" && action === "revert") {
     // The restore below overwrites the working copy, and a staged review never
-    // showed its unstaged changes. `git diff` would miss an untracked or ignored
-    // file recreated at a path the index no longer has.
-    const ignoreCase = isCaseInsensitive(session.repoRoot);
-    const magic = ignoreCase ? ":(literal,icase)" : ":(literal)";
-    const pathspecs = paths.map((target) => `${magic}${target}`);
-    const gitArgs = ["-C", session.repoRoot, "-c", `core.ignorecase=${ignoreCase}`, MAGIC_PATHS];
-    const listArgs = ["ls-files", "--modified", "--deleted", "--others", "-z", "--", ...pathspecs];
-    const unstaged = spawnSync("git", [...gitArgs, ...listArgs], { encoding: "utf8" });
-    if (unstaged.status !== 0) {
-      return {
-        ok: false,
-        error: unstaged.stderr || `Unable to check ${path} for unstaged changes.`,
-      };
-    }
+    // showed its unstaged changes.
     let changed: string | undefined;
     try {
-      changed = unstaged.stdout.split("\0")[0] || findHiddenEdit(session.repoRoot, pathspecs);
+      changed = findUnstagedChange(session.repoRoot, paths);
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
@@ -154,20 +138,8 @@ export function applyWriteAction(
     : { ok: false, error: result.stderr || `Unable to ${action} ${path}.` };
 }
 
-/**
- * Whether names that differ only in capitalization are one file in this checkout, so
- * that restoring one overwrites the other. Probes the volume, because `core.ignorecase`
- * can be wrong for it. Assumes they are one file when there is no `.git` to probe.
- */
-function isCaseInsensitive(repoRoot: string): boolean {
-  return existsSync(join(repoRoot, ".GIT")) || !existsSync(join(repoRoot, ".git"));
-}
-
-/**
- * `ls-files --modified` trusts the assume-unchanged and skip-worktree flags, so
- * flagged files are checked again against a temporary index without the flags.
- */
-function findHiddenEdit(repoRoot: string, pathspecs: string[]): string | undefined {
+/** The first of these paths, if any, where restoring HEAD would lose unstaged work. */
+function findUnstagedChange(repoRoot: string, paths: string[]): string | undefined {
   // Output stays in bytes: a tracked path need not be valid UTF-8.
   const git = (args: string[], indexFile?: string, input?: Buffer) => {
     const result = spawnSync("git", ["-C", repoRoot, ...args], {
@@ -181,17 +153,30 @@ function findHiddenEdit(repoRoot: string, pathspecs: string[]): string | undefin
     }
     return result.stdout;
   };
-  const flagged = git([MAGIC_PATHS, "ls-files", "-v", "-z", "--", ...pathspecs])
-    .toString()
-    .split("\0")
+  const list = (options: string[], targets: string[], indexFile?: string) =>
+    git([LITERAL_PATHS, "ls-files", ...options, "-z", "--", ...targets], indexFile)
+      .toString()
+      .split("\0")
+      .filter(Boolean);
+
+  const changed = list(["--modified", "--deleted"], paths)[0];
+  if (changed != null) return changed;
+
+  const entries = list(["-v"], paths).map((entry) => ({ tag: entry[0]!, path: entry.slice(2) }));
+  for (const path of paths) {
+    if (entries.some((entry) => entry.path === path)) continue;
+    const renamedTo = paths.find((other) => other !== path);
+    const occupant = findOccupant(repoRoot, path, renamedTo);
+    if (occupant != null) return occupant;
+  }
+
+  // `--modified` trusts the assume-unchanged and skip-worktree flags, so flagged
+  // files are checked again against a temporary index without the flags.
+  const flagged = entries
     // `-v` tags skip-worktree entries "S" and lowercases assume-unchanged ones.
-    .filter((entry) => /^[a-zS] /.test(entry))
-    .map((entry) => ({ skipped: /^s/i.test(entry), path: entry.slice(2) }))
+    .filter(({ tag }) => /[a-zS]/.test(tag))
     // A sparse checkout leaves skip-worktree files out of the working copy.
-    .filter(
-      ({ skipped, path }) =>
-        !skipped || lstatSync(resolve(repoRoot, path), { throwIfNoEntry: false }) != null,
-    )
+    .filter(({ tag, path }) => !/s/i.test(tag) || statOnDisk(repoRoot, path) != null)
     .map(({ path }) => path);
   if (flagged.length === 0) return undefined;
 
@@ -203,16 +188,37 @@ function findHiddenEdit(repoRoot: string, pathspecs: string[]): string | undefin
   const tempDirectory = mkdtempSync(join(dirname(resolve(repoRoot, realIndex)), "diffdeck-index-"));
   try {
     const indexFile = join(tempDirectory, "index");
-    const entries = git(["ls-files", "--stage", "-z"]);
-    git(["update-index", "-z", "--index-info"], indexFile, entries);
-    const listArgs = ["ls-files", "--modified", "--deleted", "-z", "--", ...flagged];
-    return (
-      git([LITERAL_PATHS, ...listArgs], indexFile)
-        .toString()
-        .split("\0")[0] || undefined
-    );
+    const staged = git(["ls-files", "--stage", "-z"]);
+    git(["update-index", "-z", "--index-info"], indexFile, staged);
+    return list(["--modified", "--deleted"], flagged, indexFile)[0];
   } finally {
     rmSync(tempDirectory, { recursive: true, force: true });
+  }
+}
+
+/**
+ * What restoring a path missing from the index would overwrite: whatever the disk has
+ * under that name, or a file standing where one of its folders was. The renamed file
+ * itself does not count; a rename that only changes capitalization can leave it there.
+ */
+function findOccupant(repoRoot: string, path: string, renamedTo?: string): string | undefined {
+  for (let target = path; target !== "."; target = dirname(target)) {
+    const found = statOnDisk(repoRoot, target);
+    if (found == null) continue;
+    if (target !== path && found.isDirectory()) return undefined;
+    const renamed = renamedTo == null ? undefined : statOnDisk(repoRoot, renamedTo);
+    return found.dev === renamed?.dev && found.ino === renamed?.ino ? undefined : target;
+  }
+  return undefined;
+}
+
+function statOnDisk(repoRoot: string, path: string) {
+  try {
+    return lstatSync(resolve(repoRoot, path), { bigint: true });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return undefined;
+    throw error;
   }
 }
 
