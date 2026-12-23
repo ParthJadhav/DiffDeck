@@ -4,6 +4,12 @@ All notable changes to DiffDeck. Versions follow [Semantic Versioning](https://s
 
 ## [Unreleased]
 
+### Fixed
+
+- **Resolved and stale notes are marked in the Markdown handoff.** They used to read as active
+  requests. They now carry `[resolved, no change needed]` or `[stale, may be outdated]`; every note
+  is still included, and open notes and the JSON packet are unchanged.
+
 ## [0.10.0] — 2026-12-22
 
 Every changed file shows up in the review, writes touch only the file you picked, and notes can be
