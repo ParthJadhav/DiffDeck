@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { processPatch } from "@pierre/diffs";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -616,6 +624,74 @@ describe("buildDiffSession", () => {
     expect(fileDiff?.deletionLines.join("")).toContain("ordinary file");
     expect(fileDiff?.additionLines.join("")).toContain("../outside-secret.txt");
     expect(fileDiff?.additionLines.join("")).not.toContain("must never enter the diff");
+  });
+
+  test("names the new files a working-tree review leaves out, without touching the index", async () => {
+    const repo = await createRepoWithModifiedFile("src/tracked.txt");
+    const write = (path: string) => {
+      mkdirSync(dirname(join(repo, path)), { recursive: true });
+      writeFileSync(join(repo, path), "new\n");
+    };
+    writeFileSync(join(repo, ".git/info/exclude"), "*.log\n");
+    const before = buildDiffSession(repo, repo, []);
+    expect(before.newFiles).toBeUndefined();
+
+    for (const path of ["build.log", "root.txt", "src/a.txt", "src/deep/b.txt"]) write(path);
+    // Another repository's files cannot be added to this one.
+    runGit(repo, ["init", "-q", "nested"]);
+    write("nested/inner.txt");
+    const index = readFileSync(join(repo, ".git/index"));
+
+    const session = buildDiffSession(repo, repo, []);
+    expect(session.newFiles).toEqual({
+      count: 3,
+      paths: ["root.txt", "src/a.txt", "src/deep/b.txt"],
+      command: "git add -N -- root.txt src/a.txt src/deep/b.txt",
+    });
+    expect(session.files).toEqual(before.files);
+    expect(session.rawDiff).toBe(before.rawDiff);
+    expect(session.snapshotId).toBe(before.snapshotId);
+    expect(readFileSync(join(repo, ".git/index")).equals(index)).toBe(true);
+
+    // A single revision still compares with the working tree.
+    expect(buildDiffSession(repo, repo, ["HEAD"]).newFiles?.count).toBe(3);
+    // Names stay relative to the repository, the command to the folder it is run in.
+    expect(buildDiffSession(repo, join(repo, "src"), []).newFiles).toMatchObject({
+      count: 3,
+      command: "git add -N -- ../root.txt a.txt deep/b.txt",
+    });
+    expect(buildDiffSession(repo, join(repo, "src"), ["--", ".", ":!deep"]).newFiles).toEqual({
+      count: 1,
+      paths: ["src/a.txt"],
+      command: "git add -N -- a.txt",
+    });
+    expect(buildDiffSession(repo, repo, ["--", "src/tracked.txt"]).newFiles).toBeUndefined();
+
+    runGit(repo, ["commit", "-qam", "second"]);
+    for (const args of [["--cached"], ["--staged"], ["HEAD~1", "HEAD"], ["HEAD~1..HEAD"]]) {
+      expect(buildDiffSession(repo, repo, args).newFiles).toBeUndefined();
+    }
+  });
+
+  test("the suggested command includes exactly the files it names", async () => {
+    const repo = await createRepoWithModifiedFile("app/tracked.txt");
+    const start = join(repo, "app");
+    const named = [":colon.txt", "[id].txt", "it's new.txt", "line\nbreak.txt"];
+    for (const name of named) writeFileSync(join(start, name), "new\n");
+    // Read as a pattern, [id].txt would also add this file.
+    writeFileSync(join(start, "i.txt"), "new\n");
+
+    const { newFiles } = buildDiffSession(repo, start, ["--", ".", ":!i.txt"]);
+    expect(newFiles?.paths).toEqual(named.map((name) => `app/${name}`));
+    const run = spawnSync("bash", ["-c", newFiles!.command], { cwd: start, encoding: "utf8" });
+    expect(run.stderr).toBe("");
+
+    const session = buildDiffSession(repo, start, []);
+    expect(session.files.map((file) => file.path)).toEqual([
+      ...named.map((name) => `app/${name}`),
+      "app/tracked.txt",
+    ]);
+    expect(session.newFiles?.paths).toEqual(["app/i.txt"]);
   });
 
   test("returns an empty session for a clean repository and reports invalid repositories", async () => {

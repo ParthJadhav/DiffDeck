@@ -242,6 +242,67 @@ test("notes reconcile to stale and resolved states and the re-review summary cle
   }
 });
 
+test("new files left out of the diff are named until they are added", async ({
+  diagnostics,
+  page,
+}) => {
+  void diagnostics;
+  const fixture = createRepo({ "a.txt": "one\n" }, { "src/new file.ts": "export {};\n" });
+  const command = "git add -N -- 'src/new file.ts'";
+  const server = await launchDiffdeck(fixture.repo);
+  try {
+    await expect
+      .poll(() => server.output())
+      .toContain(`1 new file is not in this diff:\n  src/new file.ts\nTo include it, run:\n`);
+    expect(server.output()).toContain(command);
+
+    await page.goto(`${server.baseURL}/`);
+    const sidebar = page.getByRole("complementary", { name: "Changed files and review controls" });
+    const notice = sidebar.getByRole("region", { name: "New files not in this diff" });
+    await expect(notice).toContainText("1 new file is not in this diff");
+    await expect(notice.getByRole("listitem")).toHaveText(["src/new file.ts"]);
+    await expect(notice.getByText(command, { exact: true })).toBeVisible();
+    // Reachable by Tab, so a longer notice can be scrolled from the keyboard.
+    await notice.focus();
+    await expect(notice).toBeFocused();
+
+    // Only new files is not the same as a clean tree.
+    await expect(sidebar.getByText("Nothing to diff")).toBeVisible();
+    await expect(sidebar.getByText(/^Only new files exist here/)).toBeVisible();
+    await expect(sidebar.getByText(/working tree is clean/)).toHaveCount(0);
+    const main = page.getByRole("main");
+    await expect(main.getByRole("heading", { name: "No diff to render" })).toBeVisible();
+    await expect(main.getByText(/^Only new files exist here/)).toBeVisible();
+    expect(git(fixture.repo, "status", "--porcelain", "-uall")).toBe('?? "src/new file.ts"\n');
+
+    git(fixture.repo, "add", "-N", "--", "src/new file.ts");
+    await page.getByRole("button", { name: "Refresh diff" }).click();
+    await expect(page.locator('[data-file-path="src/new file.ts"]')).toBeVisible();
+    await expect(notice).toHaveCount(0);
+  } finally {
+    await page.goto("about:blank");
+    await server.stop();
+    fixture.cleanup();
+  }
+});
+
+test("a new file's name and command keep every space on screen", async ({ diagnostics, page }) => {
+  void diagnostics;
+  const fixture = createRepo({ "a.txt": "one\n" }, { "Meeting  notes.md": "# Notes\n" });
+  const server = await launchDiffdeck(fixture.repo);
+  try {
+    await page.goto(`${server.baseURL}/`);
+    const notice = page.getByRole("region", { name: "New files not in this diff" });
+    // innerText is the text as rendered and copied; toHaveText would ignore collapsed spaces.
+    expect(await notice.getByRole("listitem").innerText()).toBe("Meeting  notes.md");
+    expect(await notice.getByRole("code").innerText()).toBe("git add -N -- 'Meeting  notes.md'");
+  } finally {
+    await page.goto("about:blank");
+    await server.stop();
+    fixture.cleanup();
+  }
+});
+
 test("the terminal packet reaches CLI stdout and a missing editor explains itself", async ({
   diagnostics,
   page,

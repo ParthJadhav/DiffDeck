@@ -17,7 +17,7 @@ import { spawnSync } from "node:child_process";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { buildDiffSession } from "../src/server/git.js";
 import { createGitDiffSource, type DiffSource } from "../src/server/diffSource.js";
-import type { DiffWhitespaceMode } from "../src/server/protocol.js";
+import type { DiffWhitespaceMode, SessionPayload } from "../src/server/protocol.js";
 import type { DiffSession } from "../src/server/types.js";
 
 function createSession(name: string): DiffSession {
@@ -953,6 +953,33 @@ describe("server capabilities", () => {
 });
 
 describe("git diff source", () => {
+  test("a refresh reports files created since startup without announcing a new diff", async () => {
+    const repo = createWritableRepo();
+    const source = gitSource(repo);
+    const server = await startServer(source, 0, "127.0.0.1");
+    servers.push(server);
+    const load = async (query = "") =>
+      (await (await fetch(`${server.url}api/session${query}`)).json()) as SessionPayload;
+    const initial = await load();
+    expect(initial).not.toHaveProperty("newFiles");
+
+    writeFileSync(join(repo, "created.txt"), "new\n");
+    expect(await source.poll()).toBeNull();
+    expect(await load("?refresh=1")).toEqual({
+      ...initial,
+      newFiles: {
+        count: 1,
+        paths: ["created.txt"],
+        command: "git add -N -- created.txt",
+      },
+    });
+
+    spawnSync("git", ["-C", repo, "add", "-N", "created.txt"]);
+    const included = await load("?refresh=1");
+    expect(included).not.toHaveProperty("newFiles");
+    expect(included.files.map((file) => file.path)).toContain("created.txt");
+  });
+
   for (const operation of ["refresh", "preferences"] as const) {
     test(`discards a watch poll superseded by ${operation}`, async () => {
       const repo = createWritableRepo();

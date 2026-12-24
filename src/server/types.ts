@@ -1,5 +1,5 @@
 import type { FileDiffMetadata } from "@pierre/diffs";
-import type { DiffCommit, DiffFileSummary, DiffWhitespaceMode } from "./protocol.js";
+import type { DiffCommit, DiffFileSummary, DiffWhitespaceMode, NewFiles } from "./protocol.js";
 
 export interface DiffSession {
   snapshotId: string;
@@ -8,6 +8,7 @@ export interface DiffSession {
   diffArgs: string[];
   files: DiffFileSummary[];
   commits: DiffCommit[];
+  newFiles?: NewFiles;
   /** Resolved conflicts, shown against HEAD because `diffArgs` has no ordinary patch for them. */
   headPaths: ReadonlyMap<string, string | null>;
   fileDiffs: Map<string, FileDiffMetadata>;

@@ -15,6 +15,7 @@ import {
   withoutDiffFilter,
 } from "./pathspecs.js";
 import { DiffdeckError } from "./errors.js";
+import { describeNewFiles } from "./newFiles.js";
 import type { DiffBuildOptions, DiffSession } from "./types.js";
 import type { DiffFileSummary, DiffWhitespaceMode } from "./protocol.js";
 import { buildCacheKey } from "./cacheKey.js";
@@ -797,6 +798,20 @@ function listIndexConflicts(repoRoot: string): Set<string> {
   );
 }
 
+/** Files Git neither tracks nor ignores, within the paths the reviewer asked for. */
+function listUntrackedFiles(repoRoot: string, diffArgs: readonly string[]): string[] {
+  const pathspecs = diffArgs.slice(optionsOf(diffArgs).length);
+  const output = tryGit(repoRoot, [
+    "ls-files",
+    "--others",
+    "--exclude-standard",
+    "-z",
+    ...pathspecs,
+  ]);
+  // A repository nested inside this one is listed as "folder/", and is not a file to review.
+  return output?.split("\0").filter((path) => path !== "" && !path.endsWith("/")) ?? [];
+}
+
 /**
  * Git prints conflicted files as a combined diff, or only as "Unmerged path".
  * Once the markers are gone nothing else shows the file until it is staged, so
@@ -1064,6 +1079,9 @@ export function buildDiffSessionFromRawDiff(
     // latin1 keeps every byte, so two versions of an image never look the same.
     headPaths: new Map(headPaths.map((path) => [path, readWorktreeFile(repoRoot, path, "latin1")])),
     commits,
+    newFiles: readsWorkingTree(diffArgs)
+      ? describeNewFiles(repoRoot, currentDirectory, listUntrackedFiles(repoRoot, diffArgs))
+      : undefined,
     fileDiffs,
     unresolvedFiles,
     rawDiff,

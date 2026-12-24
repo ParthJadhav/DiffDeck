@@ -96,6 +96,8 @@ export interface DiffWorkspaceProps {
   onSessionReload: () => void;
   onViewedFileChange: (path: string, value: boolean) => void;
   onVisiblePathChange: (path: string) => void;
+  /** The diff is empty, yet untracked files are waiting outside it. */
+  onlyNewFiles: boolean;
   overflow: OverflowMode;
   reviewSurface: ReviewSurface;
   scrollSignal: number;
@@ -132,6 +134,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
     onSessionReload,
     onViewedFileChange,
     onVisiblePathChange,
+    onlyNewFiles,
     overflow,
     reviewSurface,
     scrollSignal,
@@ -214,11 +217,17 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
                 No diff to render
               </h1>
               <CardDescription className="leading-relaxed">
-                Run the CLI inside a repository with pending changes, or pass{" "}
-                <code className="font-mono text-foreground/80" translate="no">
-                  git diff
-                </code>{" "}
-                arguments to compare revisions.
+                {onlyNewFiles ? (
+                  "Only new files exist here. The Files list names them and shows the command that includes them."
+                ) : (
+                  <>
+                    Run the CLI inside a repository with pending changes, or pass{" "}
+                    <code className="font-mono text-foreground/80" translate="no">
+                      git diff
+                    </code>{" "}
+                    arguments to compare revisions.
+                  </>
+                )}
               </CardDescription>
             </CardHeader>
           </Card>
