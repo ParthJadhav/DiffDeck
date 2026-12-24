@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +11,12 @@ import {
   parseCliArgs,
   readPackageVersion,
 } from "../src/server/cliOptions.js";
+import { buildDiffSession } from "../src/server/git.js";
+
+function runGit(repo: string, args: string[]): void {
+  const result = spawnSync("git", ["-C", repo, ...args], { encoding: "utf8" });
+  if (result.status !== 0) throw new Error(result.stderr);
+}
 
 describe("CLI parsing", () => {
   test("tracks an explicitly supplied default port", () => {
@@ -95,6 +102,61 @@ describe("CLI parsing", () => {
       openBrowser: false,
       repo: "../repo",
     });
+  });
+
+  test("keeps the separator between Git arguments and paths", () => {
+    const cases: [argv: string[], diffArgs: string[]][] = [
+      [
+        ["HEAD", "--", "old.ts"],
+        ["HEAD", "--", "old.ts"],
+      ],
+      [
+        ["--cached", "--", "old.ts"],
+        ["--cached", "--", "old.ts"],
+      ],
+      [
+        ["HEAD", "--", "--", "old.ts"],
+        ["HEAD", "--", "old.ts"],
+      ],
+      [
+        ["--", "--", "*.ts"],
+        ["--", "*.ts"],
+      ],
+      [
+        ["--repo", "x", "--", "HEAD~1", "HEAD"],
+        ["HEAD~1", "HEAD"],
+      ],
+    ];
+    for (const [argv, diffArgs] of cases) {
+      expect(parseCliArgs(argv).diffArgs).toEqual(diffArgs);
+    }
+  });
+
+  test.each([
+    ["a deleted path", "old.ts", "deleted"],
+    ["a path named like a branch", "feature", "modified"],
+  ])("reviews only %s given after the separator", (_case, path, gitStatus) => {
+    const repo = mkdtempSync(join(tmpdir(), "diffdeck-cli-paths-"));
+    try {
+      runGit(repo, ["init", "-q"]);
+      runGit(repo, ["config", "user.email", "test@example.com"]);
+      runGit(repo, ["config", "user.name", "Test"]);
+      for (const file of ["old.ts", "feature", "other.ts"]) {
+        writeFileSync(join(repo, file), "before\n");
+      }
+      runGit(repo, ["add", "."]);
+      runGit(repo, ["commit", "-qm", "initial"]);
+      runGit(repo, ["branch", "feature"]);
+      rmSync(join(repo, "old.ts"));
+      writeFileSync(join(repo, "feature"), "after\n");
+      writeFileSync(join(repo, "other.ts"), "after\n");
+
+      const { diffArgs } = parseCliArgs(["HEAD", "--", path]);
+      const { files } = buildDiffSession(repo, repo, diffArgs);
+      expect(files.map((file) => [file.path, file.gitStatus])).toEqual([[path, gitStatus]]);
+    } finally {
+      rmSync(repo, { force: true, recursive: true });
+    }
   });
 
   test("rejects missing and unsafe option values", () => {

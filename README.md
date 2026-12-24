@@ -60,6 +60,7 @@ gd HEAD~1 HEAD
 diffdeck
 diffdeck --cached
 diffdeck HEAD~1 HEAD
+diffdeck HEAD -- src/old.ts
 diffdeck -- -- '*.tsx'
 ```
 

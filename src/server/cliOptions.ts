@@ -194,7 +194,10 @@ export function parseCliArgs(argv: string[]): CliOptions {
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === "--") {
-      options.diffArgs.push(...argv.slice(index + 1));
+      const rest = argv.slice(index + 1);
+      // After a Git argument this is Git's own separator, so what follows can only be paths.
+      if (options.diffArgs.length > 0 && !rest.includes("--")) options.diffArgs.push("--");
+      options.diffArgs.push(...rest);
       break;
     }
     const option = cliOptions.find((candidate) => candidate.name === argument);
