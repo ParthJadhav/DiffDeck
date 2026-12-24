@@ -58,13 +58,15 @@ uses Node 24 before running `check`.
 | Phone drawer, responsive resize/overflow, accessible linear patch and shared notes, automated accessibility, visual snapshots | `e2e/chromium.e2e.ts`, `core.e2e.ts`, `visual.e2e.ts`; army review suite |
 | Image side-by-side/overlay/swipe, binary placeholder, dependency summary/source, large and heavy diffs | `e2e/flows.e2e.ts`, `visual.e2e.ts` |
 | Working-tree/cached/commit range, rename, conflict, raw untracked vs intent-to-add | `e2e/mutations.e2e.ts`; army repository suite; Git/fixture unit tests |
+| Notice naming new files left out of a working-tree review, in the terminal, sidebar, and empty state | `e2e/mutations.e2e.ts`; `tests/git.test.ts`, `newFiles.test.ts`, `server.test.ts` |
 | Stage/unstage/revert whole files and individual hunks, real index/worktree state, cancel, read-only, stale authorization, cached rename revert | `e2e/mutations.e2e.ts`; army repository suite; server regressions |
 | Manual/automatic watch refresh, note reconciliation, missing editor, session retry, preference/refresh failure without losing review | `e2e/mutations.e2e.ts`, `chromium.e2e.ts`; both army suites |
 | Capability token enforcement, unauthorized paths, symlink escapes, structural/editor adapter success/failure/timeouts, body limits | `tests/server.test.ts`, fixture verification |
 
 Untracked files follow `git diff`: they appear after `git add -N`, rather than silently changing the
-chosen diff scope. Reload retains the server's current snapshot; **Refresh diff** rebuilds it when
-watch is disabled. Tests use those explicit application contracts.
+chosen diff scope. Until then a notice names them and gives that command. Reload retains the server's
+current snapshot; **Refresh diff** rebuilds it when watch is disabled. Tests use those explicit
+application contracts.
 
 ## Reproduced bugs fixed
 

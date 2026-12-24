@@ -65,6 +65,11 @@ diffdeck -- -- '*.tsx'
 
 Everything after Diffdeck's own options is passed through to `git diff` as long as it still produces plain patch output. Summary-only modes such as `--stat`, `--name-only`, `--raw`, and `--no-patch` are rejected because there is no file patch for the browser to render.
 
+Like `git diff`, a working-tree review leaves out files Git does not track yet. DiffDeck names them
+in the terminal and the Files tab, with the `git add -N` command that includes them. Run it in the
+folder you are reviewing, then refresh. It marks the files as new without staging their contents;
+DiffDeck never runs it for you.
+
 ## Options
 
 | Option | What it does |

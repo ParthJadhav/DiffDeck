@@ -11,7 +11,12 @@ import { buildHeader, describeDiffScope } from "../lib/diff.js";
 import { cn } from "../lib/cn.js";
 import type { FileOrder, FileViewMode } from "../lib/reviewSession.js";
 import { countActiveFilters, emptyReviewFilters, type ReviewFilters } from "../lib/fileFilters.js";
-import { COMMIT_LIMIT, type DiffCommit, type DiffFileSummary } from "../../server/protocol.js";
+import {
+  COMMIT_LIMIT,
+  type DiffCommit,
+  type DiffFileSummary,
+  type NewFiles,
+} from "../../server/protocol.js";
 import { CommitList } from "./CommitList.js";
 import { FILE_SEARCH_INPUT_ID, FileList } from "./FileList.js";
 import { ReviewFiltersBar } from "./ReviewFiltersBar.js";
@@ -33,6 +38,8 @@ export interface SidebarProps {
   footer?: ReactNode;
   /** Icon actions beside refresh: accessible view, settings. */
   headerActions?: ReactNode;
+  /** Untracked files the diff leaves out. */
+  newFiles?: NewFiles;
   noteCounts: ReadonlyMap<string, number>;
   notesCount: number;
   notesPanel?: ReactNode;
@@ -67,6 +74,7 @@ export function Sidebar({
   focusSearchOnMount = false,
   footer,
   headerActions,
+  newFiles,
   noteCounts,
   notesCount,
   notesPanel,
@@ -184,7 +192,15 @@ export function Sidebar({
           {totalFileCount === 0 ? "Nothing to diff" : "No files match"}
         </p>
         <p className="text-xs leading-relaxed text-muted-foreground">
-          {totalFileCount === 0 ? (
+          {totalFileCount === 0 && newFiles != null ? (
+            <>
+              Only new files exist here, and{" "}
+              <code className="font-mono" translate="no">
+                git diff
+              </code>{" "}
+              leaves them out until they are added.
+            </>
+          ) : totalFileCount === 0 ? (
             <>
               The working tree is clean, or your{" "}
               <code className="font-mono" translate="no">
@@ -321,7 +337,12 @@ export function Sidebar({
           className={cn("absolute inset-0", tab !== "files" && "invisible")}
         >
           <FileList
-            banner={filterNotice}
+            banner={
+              <>
+                {filterNotice}
+                {newFiles != null ? <NewFilesNotice {...newFiles} /> : null}
+              </>
+            }
             emptyState={emptyState}
             fileOrder={fileOrder}
             files={files}
@@ -359,6 +380,34 @@ export function Sidebar({
         <div className="app-sidebar-footer flex shrink-0 flex-col gap-1.5 p-2">{footer}</div>
       ) : null}
     </aside>
+  );
+}
+
+/** Bounded and focusable, so long names scroll by keyboard instead of pushing the list away. */
+function NewFilesNotice({ command, count, paths }: NewFiles) {
+  const unnamed = count - paths.length;
+  return (
+    <section
+      aria-label="New files not in this diff"
+      tabIndex={0}
+      className="app-filter-notice mx-2 mb-1.5 max-h-36 shrink-0 overflow-y-auto rounded-md px-2 py-1.5 text-[11px] leading-4 [overflow-wrap:anywhere] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <p className="font-medium">
+        {count} new {count === 1 ? "file is" : "files are"} not in this diff
+      </p>
+      <ul className="font-mono" translate="no">
+        {paths.map((path) => (
+          <li key={path}>{path}</li>
+        ))}
+      </ul>
+      {unnamed > 0 ? <p>and {unnamed} more</p> : null}
+      <p className="mt-1">
+        To include {unnamed > 0 ? `the first ${paths.length}` : count === 1 ? "it" : "them"}, run:
+      </p>
+      <code className="block select-all font-mono" translate="no">
+        {command}
+      </code>
+    </section>
   );
 }
 

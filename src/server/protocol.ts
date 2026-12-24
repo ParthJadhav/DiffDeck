@@ -48,6 +48,15 @@ export interface DiffCommit {
   body: string;
 }
 
+/** Untracked files, which `git diff` leaves out of a working-tree review. */
+export interface NewFiles {
+  count: number;
+  /** The first few names, relative to the repository root. */
+  paths: string[];
+  /** Adds exactly `paths` to the diff when run in the folder the review started in. */
+  command: string;
+}
+
 /** GET /api/session and POST /api/preferences. */
 export interface SessionPayload {
   snapshotId: string;
@@ -57,6 +66,8 @@ export interface SessionPayload {
   files: DiffFileSummary[];
   /** Commits the diff covers, oldest first; empty for working-tree and index diffs. */
   commits?: DiffCommit[];
+  /** Absent when nothing is left out, and for index and commit reviews. */
+  newFiles?: NewFiles;
   preferences?: {
     whitespaceMode: DiffWhitespaceMode;
   };

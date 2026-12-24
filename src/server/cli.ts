@@ -9,6 +9,7 @@ import { resolveRepoRoot } from "./git.js";
 import { createGitDiffSource, type DiffSource } from "./diffSource.js";
 import { startServer, type ServerOptions } from "./server.js";
 import { formatCliError } from "./errors.js";
+import { formatNewFiles } from "./newFiles.js";
 import { getCliInformationalOutput, isDebugEnvironment, parseCliArgs } from "./cliOptions.js";
 
 export { parseCliArgs } from "./cliOptions.js";
@@ -76,6 +77,7 @@ async function main(): Promise<void> {
   } else {
     console.log(`Rendering ${session.files.length} changed file(s).`);
   }
+  if (session.newFiles != null) console.log(formatNewFiles(session.newFiles));
 
   if (options.openBrowser) {
     await open(server.url);
