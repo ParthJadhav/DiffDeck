@@ -309,6 +309,57 @@ test("cached diffs expose staged renames and the unstage write action", async ({
   }
 });
 
+test("staged dependency files name the updated package or open the source diff", async ({
+  diagnostics,
+  page,
+}) => {
+  void diagnostics;
+  const manifest = (script: string) =>
+    `${JSON.stringify({ name: "app", version: "1.0.0", scripts: { test: script } }, null, 2)}\n`;
+  const lockfile = (version: string) =>
+    `${JSON.stringify(
+      {
+        name: "app",
+        lockfileVersion: 3,
+        packages: {
+          "": { name: "app" },
+          "node_modules/left-pad": { version, integrity: `sha512-${version}` },
+        },
+      },
+      null,
+      2,
+    )}\n`;
+  const fixture = createRepo(
+    { "package-lock.json": lockfile("1.0.0"), "package.json": manifest("jest") },
+    { "package-lock.json": lockfile("1.3.0"), "package.json": manifest("vitest") },
+  );
+  git(fixture.repo, "add", "-A");
+  const server = await launchDiffdeck(fixture.repo, ["--cached"]);
+  try {
+    await page.goto(`${server.baseURL}/?file=package-lock.json`);
+    const summary = page.getByRole("region", {
+      name: "Dependency changes for package-lock.json",
+    });
+    await expect(summary.getByText("left-pad", { exact: true })).toBeVisible();
+    await expect(summary.getByText("1.0.0 → 1.3.0")).toBeVisible();
+    await expect(summary.getByText("Dependency changes (1)")).toBeVisible();
+
+    await page.goto(`${server.baseURL}/?file=package.json`);
+    const file = page.locator('[data-file-path="package.json"]');
+    await expect(file.locator("diffs-container")).toBeVisible();
+    await file.getByRole("button", { name: "Show package summary" }).click();
+    await expect(
+      page.getByRole("region", { name: "Dependency changes for package.json" }),
+    ).toContainText("No package version changes could be extracted.");
+    await file.getByRole("button", { name: "Show source diff" }).click();
+    await expect(file.locator("diffs-container")).toBeVisible();
+  } finally {
+    await page.goto("about:blank");
+    await server.stop();
+    fixture.cleanup();
+  }
+});
+
 test("a conflict without text stays in the review with its next step", async ({ page }) => {
   // Deleted on one side and edited on the other: Git keeps the edit and prints no diff.
   const fixture = createRepo({ "kept.txt": "base\n" });
