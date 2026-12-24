@@ -9,6 +9,8 @@ All notable changes to DiffDeck. Versions follow [Semantic Versioning](https://s
 - **Resolved and stale notes are marked in the Markdown handoff.** They used to read as active
   requests. They now carry `[resolved, no change needed]` or `[stale, may be outdated]`; every note
   is still included, and open notes and the JSON packet are unchanged.
+- **Conflict marker text is not mistaken for a merge conflict.** Only files Git lists as unmerged
+  open in the conflict view, so a guide or fixture containing markers shows its real change.
 
 ## [0.10.0] — 2026-12-22
 

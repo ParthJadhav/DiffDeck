@@ -510,6 +510,85 @@ describe("buildDiffSession", () => {
     expect(conflict.unresolvedFiles.get("conflict.txt")).toContain("<<<<<<< HEAD");
   });
 
+  test("shows the real change in a file that merely contains conflict markers", () => {
+    const repo = mkdtempSync(join(tmpdir(), "diffdeck-marker-text-"));
+    tempRepos.push(repo);
+    const markers = "<<<<<<< ours\nleft\n=======\nright\n>>>>>>> theirs\n";
+    const write = (contents: string) => writeFileSync(join(repo, "guide.md"), contents);
+    runGit(repo, ["init", "-q", "-b", "main"]);
+    runGit(repo, ["config", "user.email", "test@example.com"]);
+    runGit(repo, ["config", "user.name", "Test"]);
+    write(`intro\n${markers}`);
+    runGit(repo, ["add", "."]);
+    runGit(repo, ["commit", "-qm", "base"]);
+    write(`intro\nsecond\n${markers}`);
+    runGit(repo, ["commit", "-qam", "second"]);
+    write(`intro\nsecond\nthird\nfourth\n${markers}`);
+
+    const expectOrdinaryChange = (args: string[], additions: number) => {
+      const session = buildDiffSession(repo, repo, args);
+      expect(session.files).toHaveLength(1);
+      expect(session.files[0]).toMatchObject({ path: "guide.md", additions, deletions: 0 });
+      expect(session.files[0]?.hasMergeConflicts).toBeUndefined();
+      expect(session.unresolvedFiles.size).toBe(0);
+    };
+    expectOrdinaryChange([], 2);
+    expectOrdinaryChange(["HEAD"], 2);
+    expectOrdinaryChange(["main~1", "main"], 1);
+    expectOrdinaryChange(["main~1...main"], 1);
+    runGit(repo, ["add", "."]);
+    expectOrdinaryChange(["--cached"], 2);
+  });
+
+  test("flags only the files Git lists as unmerged when comparing with HEAD", () => {
+    const repo = mkdtempSync(join(tmpdir(), "diffdeck-conflict-head-"));
+    tempRepos.push(repo);
+    const markers = "<<<<<<< ours\nleft\n=======\nright\n>>>>>>> theirs\n";
+    const write = (path: string, contents: string) => writeFileSync(join(repo, path), contents);
+    runGit(repo, ["init", "-q", "-b", "main"]);
+    runGit(repo, ["config", "user.email", "test@example.com"]);
+    runGit(repo, ["config", "user.name", "Test"]);
+    write("café.txt", "base\n");
+    write("guide.md", markers);
+    runGit(repo, ["add", "."]);
+    runGit(repo, ["commit", "-qm", "base"]);
+    runGit(repo, ["checkout", "-qb", "incoming"]);
+    write("café.txt", "incoming\n");
+    runGit(repo, ["commit", "-qam", "incoming"]);
+    runGit(repo, ["checkout", "-q", "main"]);
+    write("café.txt", "current\n");
+    runGit(repo, ["commit", "-qam", "current"]);
+    const merge = spawnSync("git", ["-C", repo, "merge", "incoming"], { encoding: "utf8" });
+    expect(merge.status).not.toBe(0);
+    write("guide.md", `intro\n${markers}`);
+
+    // An option's separate value is not a second revision.
+    for (const args of [["HEAD"], ["main~1"], ["--diff-algorithm", "histogram", "HEAD"]]) {
+      const session = buildDiffSession(repo, repo, args);
+      const file = (path: string) => session.files.find((entry) => entry.path === path);
+      expect(session.files).toHaveLength(2);
+      expect(file("café.txt")).toMatchObject({ hasMergeConflicts: true });
+      expect(file("guide.md")).toMatchObject({ additions: 1, deletions: 0 });
+      expect(file("guide.md")?.hasMergeConflicts).toBeUndefined();
+      expect([...session.unresolvedFiles.keys()]).toEqual(["café.txt"]);
+      expect(session.unresolvedFiles.get("café.txt")).toContain("<<<<<<< HEAD");
+    }
+
+    // Commits do not hold the working tree's conflict.
+    for (const args of [
+      ["main~1", "main"],
+      ["main~1..main"],
+      ["main^!"],
+      ["main^-"],
+      ["main^-1"],
+    ]) {
+      const session = buildDiffSession(repo, repo, args);
+      expect(session.files).toMatchObject([{ path: "café.txt", additions: 1, deletions: 1 }]);
+      expect(session.files[0]?.hasMergeConflicts).toBeUndefined();
+      expect(session.unresolvedFiles.size).toBe(0);
+    }
+  });
+
   test("coalesces file-to-symlink type changes without reading the symlink target", () => {
     const root = mkdtempSync(join(tmpdir(), "diffdeck-symlink-type-change-"));
     tempRepos.push(root);
