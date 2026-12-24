@@ -86,7 +86,7 @@ export function applyWriteAction(
   if (typeof hunkIndex === "number") {
     let patch: string | null;
     try {
-      patch = selectHunkPatch(session, path, whitespaceMode, hunkIndex);
+      patch = selectHunkPatch(session, path, whitespaceMode, hunkIndex, action !== "stage");
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
@@ -158,6 +158,26 @@ function parsePatch(diff: string): ParsedPatch {
 }
 
 /**
+ * `git apply --reverse` also reverses a rename, copy or mode change named in
+ * the header, so undoing one hunk needs a header with the current path on both
+ * sides. The path comes from Git's own "+++" line, which keeps its quoting and
+ * the tab Git adds after a name containing a space.
+ */
+function contentOnlyHeader(header: string[]): string[] {
+  const newSide = header.find((line) => line.startsWith("+++ "))?.slice("+++ ".length);
+  if (newSide == null || newSide === "/dev/null" || header.includes("--- /dev/null")) return header;
+  const oldSide = newSide.replace(/^("?)b\//, "$1a/");
+  return header
+    .filter((line) => !/^(?:old mode|new mode|(?:dis)?similarity index|rename|copy) /.test(line))
+    .map((line) => {
+      if (line.startsWith("diff --git ")) {
+        return `diff --git ${oldSide.replace(/\t$/, "")} ${newSide.replace(/\t$/, "")}`;
+      }
+      return line.startsWith("--- ") ? `--- ${oldSide}` : line;
+    });
+}
+
+/**
  * The patch for the hunk the reviewer clicked. The client counts hunks on the
  * diff it displays, which may ignore whitespace; that filtered diff cannot be
  * applied when its context hides a whitespace change. So the hunk is located
@@ -169,6 +189,7 @@ function selectHunkPatch(
   path: string,
   whitespaceMode: DiffWhitespaceMode,
   hunkIndex: number,
+  reverse: boolean,
 ): string | null {
   // A renamed file's hunks only exist when both sides are in the pathspec;
   // with the new path alone git reports a whole-file addition.
@@ -181,7 +202,8 @@ function selectHunkPatch(
       : parsePatch(getFileDiff(session.repoRoot, session.diffArgs, paths, whitespaceMode));
   const target = displayed.hunks[hunkIndex];
   if (target == null) return null;
-  if (displayed === exact) return `${[...exact.header, ...target.lines].join("\n")}\n`;
+  const header = reverse ? contentOnlyHeader(exact.header) : exact.header;
+  if (displayed === exact) return `${[...header, ...target.lines].join("\n")}\n`;
   const overlaps = (a: ParsedPatch["hunks"][number], b: ParsedPatch["hunks"][number]) =>
     a.oldStart < b.oldEnd && b.oldStart < a.oldEnd;
   const hunks = exact.hunks.filter((hunk) => overlaps(hunk, target));
@@ -194,7 +216,7 @@ function selectHunkPatch(
       "This hunk shares lines with another hunk once whitespace changes are included. Show all whitespace changes to act on it.",
     );
   }
-  return `${[...exact.header, ...hunks.flatMap((hunk) => hunk.lines)].join("\n")}\n`;
+  return `${[...header, ...hunks.flatMap((hunk) => hunk.lines)].join("\n")}\n`;
 }
 
 export function readImageSide(
