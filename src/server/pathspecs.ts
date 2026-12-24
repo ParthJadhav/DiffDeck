@@ -32,8 +32,23 @@ export function hasOption(diffArgs: readonly string[], name: string): boolean {
 
 /** Whether these arguments name a revision, such as main or HEAD~2..HEAD. */
 export function hasRevision(diffArgs: readonly string[]): boolean {
+  return revisionsOf(diffArgs).length > 0;
+}
+
+function revisionsOf(diffArgs: readonly string[]): string[] {
   const options = optionsOf(diffArgs);
-  return options.some((option, index) => !option.startsWith("-") && !isOptionValue(options, index));
+  return options.filter(
+    (option, index) => !option.startsWith("-") && !isOptionValue(options, index),
+  );
+}
+
+/** Whether the new side is the working tree, rather than the index or a commit. */
+export function readsWorkingTree(diffArgs: readonly string[]): boolean {
+  if (hasOption(diffArgs, "--cached") || hasOption(diffArgs, "--staged")) return false;
+  const [revision, ...others] = revisionsOf(diffArgs);
+  if (others.length > 0) return false;
+  // One argument can still name two commits: main..feature, HEAD^! or HEAD^-1.
+  return revision == null || !/\.\.|\^!$|\^-\d*$/.test(revision);
 }
 
 /** Git adds filters up, so a later --diff-filter cannot narrow an earlier one. */

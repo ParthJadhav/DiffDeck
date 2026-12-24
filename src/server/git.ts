@@ -10,6 +10,7 @@ import {
   hasRevision,
   headDiffArgs,
   optionsOf,
+  readsWorkingTree,
   rootDiffArgs,
   withoutDiffFilter,
 } from "./pathspecs.js";
@@ -785,6 +786,18 @@ function getUnmergedPaths(repoRoot: string, diffArgs: readonly string[]): string
 }
 
 /**
+ * Every path the index still holds as unmerged. `git diff HEAD` prints these as
+ * ordinary changes, so its own output cannot tell which files are conflicted.
+ */
+function listIndexConflicts(repoRoot: string): Set<string> {
+  // Each entry is "mode sha stage<TAB>path", once for every stage of the path.
+  const entries = tryGit(repoRoot, ["ls-files", "-u", "-z"])?.split("\0") ?? [];
+  return new Set(
+    entries.filter((entry) => entry !== "").map((entry) => entry.slice(entry.indexOf("\t") + 1)),
+  );
+}
+
+/**
  * Git prints conflicted files as a combined diff, or only as "Unmerged path".
  * Once the markers are gone nothing else shows the file until it is staged, so
  * review it against HEAD, like any other change. Options such as --theirs
@@ -914,6 +927,10 @@ export function buildDiffSessionFromRawDiff(
     relativeDirectory.length === 0 || relativeDirectory.startsWith("..") ? "." : relativeDirectory;
 
   const unmergedPaths = getUnmergedPaths(repoRoot, diffArgs);
+  // Marker text alone is not a conflict: a Git guide or a test fixture can contain it.
+  const indexConflicts = readsWorkingTree(diffArgs)
+    ? listIndexConflicts(repoRoot)
+    : new Set<string>();
   // Reviews of the index have no resolution to show yet, and Git already
   // prints ordinary patches when it compares the worktree with a revision.
   const comparesWithIndex = getComparison(diffArgs) === "worktree";
@@ -974,7 +991,10 @@ export function buildDiffSessionFromRawDiff(
       if (binary) {
         summary.isBinary = true;
       }
-      const contents = binary ? null : readWorktreeFile(repoRoot, mergedFileDiff.name);
+      const contents =
+        !binary && indexConflicts.has(mergedFileDiff.name)
+          ? readWorktreeFile(repoRoot, mergedFileDiff.name)
+          : null;
       if (contents != null && hasMergeConflictMarkers(contents)) {
         summary.hasMergeConflicts = true;
         unresolvedFiles.set(mergedFileDiff.name, contents);
