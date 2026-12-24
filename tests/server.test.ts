@@ -805,8 +805,53 @@ describe("git diff source", () => {
     const staged = runGit(repo, ["diff", "--cached"]);
     expect(staged).toContain("+changed near end");
     expect(staged).not.toContain("changed near start");
+    expect(runGit(repo, ["ls-files"])).toBe("moved.txt\n");
     expect(readFileSync(join(repo, "moved.txt"), "utf8")).toContain("changed near start");
   });
+
+  // Git ends the "---" and "+++" lines of a name containing a space with a tab.
+  for (const target of ["moved.txt", "moved file.txt"]) {
+    test(`reverts one hunk of a staged rename to "${target}" without moving it back`, async () => {
+      const repo = createMultiHunkRepo();
+      runGit(repo, ["add", "many.txt"]);
+      runGit(repo, ["mv", "many.txt", target]);
+      const source = gitSource(repo, ["--cached"]);
+      const server = await startServer(source, 0, "127.0.0.1", { write: true });
+      servers.push(server);
+      const response = await postWrite(server, source, {
+        action: "revert",
+        hunkIndex: 0,
+        path: target,
+      });
+      expect(response.status).toBe(200);
+      expect(runGit(repo, ["ls-files"])).toBe(`${target}\n`);
+      expect(runGit(repo, ["diff"])).toBe("");
+      expect(existsSync(join(repo, "many.txt"))).toBe(false);
+      const lines = readFileSync(join(repo, target), "utf8").split("\n");
+      expect(lines[1]).toBe("line 2");
+      expect(lines[27]).toBe("changed near end");
+    });
+  }
+
+  for (const [name, diffArgs, action] of [
+    ["unstages", ["--cached"], "unstage"],
+    ["reverts", [], "revert"],
+  ] as const) {
+    test(`${name} one hunk of a file made executable without undoing its mode`, async () => {
+      const repo = createMultiHunkRepo();
+      chmodSync(join(repo, "many.txt"), 0o755);
+      if (diffArgs.length > 0) runGit(repo, ["add", "many.txt"]);
+      const source = gitSource(repo, [...diffArgs]);
+      const server = await startServer(source, 0, "127.0.0.1", { write: true });
+      servers.push(server);
+      const response = await postWrite(server, source, { action, hunkIndex: 0, path: "many.txt" });
+      expect(response.status).toBe(200);
+      const remaining = runGit(repo, ["diff", ...diffArgs]);
+      expect(remaining).toContain("old mode 100644\nnew mode 100755\n");
+      expect(remaining).toContain("+changed near end");
+      expect(remaining).not.toContain("changed near start");
+    });
+  }
 
   // Git reads "[id]" as a glob that also matches the sibling route "i".
   for (const [name, diffArgs, action, hunkIndex] of [
