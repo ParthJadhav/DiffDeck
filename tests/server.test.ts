@@ -2,8 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -459,6 +461,294 @@ describe("server capabilities", () => {
     expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("old\n");
     expect(runGit(repo, ["diff", "--cached"])).toBe("");
     expect(runGit(repo, ["diff"])).toBe("");
+  });
+
+  test("refuses to revert a staged file that was edited again without staging", async () => {
+    const repo = createWritableRepo();
+    writeFileSync(join(repo, "other.txt"), "old\n");
+    runGit(repo, ["add", "other.txt"]);
+    runGit(repo, ["commit", "-qm", "other"]);
+    runGit(repo, ["add", "a.txt"]);
+    writeFileSync(join(repo, "a.txt"), "new\nunstaged\n");
+    writeFileSync(join(repo, "other.txt"), "unstaged elsewhere\n");
+    const source = gitSource(repo, ["--cached"]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const refused = await postWrite(server, source, { action: "revert", path: "a.txt" });
+    expect(refused.status).toBe(422);
+    expect(await refused.text()).toContain("a.txt has unstaged changes");
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("new\nunstaged\n");
+    expect(runGit(repo, ["show", ":a.txt"])).toBe("new\n");
+
+    // Without its own unstaged edit the file reverts; other files do not block it.
+    writeFileSync(join(repo, "a.txt"), "new\n");
+    const reverted = await postWrite(server, source, { action: "revert", path: "a.txt" });
+    expect(reverted.status).toBe(200);
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("old\n");
+    expect(readFileSync(join(repo, "other.txt"), "utf8")).toBe("unstaged elsewhere\n");
+  });
+
+  for (const flag of ["assume-unchanged", "skip-worktree"]) {
+    test(`refuses to revert a staged file whose later edit is hidden by ${flag}`, async () => {
+      const repo = createWritableRepo();
+      runGit(repo, ["add", "a.txt"]);
+      runGit(repo, ["update-index", `--${flag}`, "a.txt"]);
+      writeFileSync(join(repo, "a.txt"), "new\nhidden\n");
+      const index = runGit(repo, ["ls-files", "-v", "--stage"]);
+      const source = gitSource(repo, ["--cached"]);
+      const server = await startServer(source, 0, "127.0.0.1", { write: true });
+      servers.push(server);
+
+      const refused = await postWrite(server, source, { action: "revert", path: "a.txt" });
+      expect(refused.status).toBe(422);
+      expect(await refused.text()).toContain("a.txt has unstaged changes");
+      expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("new\nhidden\n");
+      expect(runGit(repo, ["ls-files", "-v", "--stage"])).toBe(index);
+    });
+  }
+
+  test("reverts a staged file marked assume-unchanged that has no later edit", async () => {
+    const repo = createWritableRepo();
+    runGit(repo, ["add", "a.txt"]);
+    runGit(repo, ["update-index", "--assume-unchanged", "a.txt"]);
+    const source = gitSource(repo, ["--cached"]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const reverted = await postWrite(server, source, { action: "revert", path: "a.txt" });
+    expect(reverted.status).toBe(200);
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("old\n");
+  });
+
+  test("reverts a flagged clean file beside an undecodable path without a temp directory", async () => {
+    const repo = createWritableRepo();
+    const path = "\uFFFD.txt";
+    writeFileSync(join(repo, path), "old\n");
+    runGit(repo, ["add", path]);
+    // This tracked path is the raw byte 0xFF, which decodes to the name above.
+    const blob = runGit(repo, ["rev-parse", "HEAD:a.txt"]).trim();
+    const entry = [Buffer.from(`100755 ${blob}\t`), Buffer.from([0xff]), Buffer.from(".txt\0")];
+    const added = spawnSync("git", ["-C", repo, "update-index", "-z", "--index-info"], {
+      input: Buffer.concat(entry),
+    });
+    expect(added.status).toBe(0);
+    runGit(repo, ["commit", "-qm", "undecodable path"]);
+    writeFileSync(join(repo, path), "new\n");
+    runGit(repo, ["add", path]);
+    runGit(repo, ["update-index", "--assume-unchanged", path]);
+    const source = gitSource(repo, ["--cached"]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const tempDirectory = process.env.TMPDIR;
+    process.env.TMPDIR = join(repo, "missing");
+    try {
+      const reverted = await postWrite(server, source, { action: "revert", path });
+      expect(reverted.status).toBe(200);
+    } finally {
+      if (tempDirectory == null) delete process.env.TMPDIR;
+      else process.env.TMPDIR = tempDirectory;
+    }
+    expect(readFileSync(join(repo, path), "utf8")).toBe("old\n");
+    expect(readdirSync(join(repo, ".git")).join("\n")).not.toContain("diffdeck-index-");
+  });
+
+  for (const kind of ["symlink", "pipe"] as const) {
+    // A pipe would block the server if its content were read; Windows has neither.
+    test.skipIf(process.platform === "win32")(
+      `refuses to revert a staged file marked assume-unchanged that became a ${kind}`,
+      async () => {
+        const repo = createWritableRepo();
+        const file = join(repo, "a.txt");
+        // The symlink has the same bytes as the staged file; only its type differs.
+        writeFileSync(file, kind === "symlink" ? "target.txt" : Buffer.from([0, 1, 2]));
+        runGit(repo, ["add", "a.txt"]);
+        runGit(repo, ["update-index", "--assume-unchanged", "a.txt"]);
+        rmSync(file);
+        if (kind === "symlink") symlinkSync("target.txt", file);
+        else expect(spawnSync("mkfifo", [file]).status).toBe(0);
+        const index = runGit(repo, ["ls-files", "-v", "--stage"]);
+        const source = gitSource(repo, ["--cached"]);
+        const server = await startServer(source, 0, "127.0.0.1", { write: true });
+        servers.push(server);
+
+        const refused = await postWrite(server, source, { action: "revert", path: "a.txt" });
+        expect(refused.status).toBe(422);
+        expect(await refused.text()).toContain("a.txt has unstaged changes");
+        const stats = lstatSync(file);
+        expect(kind === "symlink" ? stats.isSymbolicLink() : stats.isFIFO()).toBe(true);
+        expect(runGit(repo, ["ls-files", "-v", "--stage"])).toBe(index);
+      },
+    );
+  }
+
+  test("reverts a staged submodule pointer marked assume-unchanged", async () => {
+    const repo = createWritableRepo();
+    const submodule = createWritableRepo();
+    runGit(submodule, ["restore", "a.txt"]);
+    runGit(repo, ["clone", "-q", submodule, "sub"]);
+    runGit(repo, ["add", "sub"]);
+    runGit(repo, ["commit", "-qm", "submodule"]);
+    const committed = runGit(repo, ["rev-parse", "HEAD:sub"]);
+    const checkout = join(repo, "sub");
+    const identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
+    runGit(checkout, [...identity, "commit", "-q", "--allow-empty", "-m", "next"]);
+    const checkedOut = runGit(checkout, ["rev-parse", "HEAD"]);
+    runGit(repo, ["add", "sub"]);
+    runGit(repo, ["update-index", "--assume-unchanged", "sub"]);
+    const source = gitSource(repo, ["--cached", "--submodule=short"]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const reverted = await postWrite(server, source, { action: "revert", path: "sub" });
+    expect(reverted.status).toBe(200);
+    expect(runGit(repo, ["rev-parse", ":sub"])).toBe(committed);
+    expect(runGit(checkout, ["rev-parse", "HEAD"])).toBe(checkedOut);
+  });
+
+  for (const ignored of [false, true]) {
+    const kind = ignored ? "ignored" : "untracked";
+    test(`refuses to revert a staged rename over an ${kind} file at the old path`, async () => {
+      const repo = createWritableRepo();
+      runGit(repo, ["restore", "a.txt"]);
+      runGit(repo, ["mv", "a.txt", "renamed.txt"]);
+      writeFileSync(join(repo, "a.txt"), "recreated\n");
+      if (ignored) writeFileSync(join(repo, ".git/info/exclude"), "a.txt\n");
+      const index = runGit(repo, ["ls-files", "--stage"]);
+      const source = gitSource(repo, ["--cached"]);
+      const server = await startServer(source, 0, "127.0.0.1", { write: true });
+      servers.push(server);
+
+      const response = await postWrite(server, source, { action: "revert", path: "renamed.txt" });
+      expect(response.status).toBe(422);
+      expect(await response.text()).toContain("a.txt has unstaged changes");
+      expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("recreated\n");
+      expect(readFileSync(join(repo, "renamed.txt"), "utf8")).toBe("old\n");
+      expect(runGit(repo, ["ls-files", "--stage"])).toBe(index);
+    });
+  }
+
+  test("protects a file recreated with different capitalization only where it is the same file", async () => {
+    const repo = createWritableRepo();
+    // The volume decides whether both names are one file, whatever this setting says.
+    const caseInsensitive = existsSync(join(repo, "A.txt"));
+    runGit(repo, ["config", "core.ignorecase", String(!caseInsensitive)]);
+    runGit(repo, ["restore", "a.txt"]);
+    runGit(repo, ["mv", "a.txt", "renamed.txt"]);
+    writeFileSync(join(repo, "A.txt"), "recreated\n");
+    const index = runGit(repo, ["ls-files", "--stage"]);
+    const source = gitSource(repo, ["--cached"]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    if (caseInsensitive) {
+      const refused = await postWrite(server, source, { action: "revert", path: "renamed.txt" });
+      expect(refused.status).toBe(422);
+      expect(await refused.text()).toContain("a.txt has unstaged changes");
+      expect(readFileSync(join(repo, "A.txt"), "utf8")).toBe("recreated\n");
+      expect(runGit(repo, ["ls-files", "--stage"])).toBe(index);
+      rmSync(join(repo, "A.txt"));
+    }
+    const reverted = await postWrite(server, source, { action: "revert", path: "renamed.txt" });
+    expect(reverted.status).toBe(200);
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("old\n");
+    if (!caseInsensitive) {
+      expect(readFileSync(join(repo, "A.txt"), "utf8")).toBe("recreated\n");
+    }
+  });
+
+  test("refuses to revert a staged rename over a file whose name the disk treats as the old one", async () => {
+    const repo = createWritableRepo();
+    writeFileSync(join(repo, "t\u017Fc.txt"), "old\n");
+    // Some volumes fold the long s into "s"; Git's own case folding does not.
+    if (!existsSync(join(repo, "tsc.txt"))) return;
+    runGit(repo, ["add", "t\u017Fc.txt"]);
+    runGit(repo, ["commit", "-qm", "long s"]);
+    runGit(repo, ["mv", "t\u017Fc.txt", "renamed.txt"]);
+    writeFileSync(join(repo, "tsc.txt"), "recreated\n");
+    const index = runGit(repo, ["ls-files", "--stage"]);
+    const source = gitSource(repo, ["--cached"]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const refused = await postWrite(server, source, { action: "revert", path: "renamed.txt" });
+    expect(refused.status).toBe(422);
+    expect(await refused.text()).toContain("t\u017Fc.txt has unstaged changes");
+    expect(readFileSync(join(repo, "tsc.txt"), "utf8")).toBe("recreated\n");
+    expect(runGit(repo, ["ls-files", "--stage"])).toBe(index);
+  });
+
+  test("refuses to revert a staged rename over an untracked file where the old folder was", async () => {
+    const repo = createWritableRepo();
+    mkdirSync(join(repo, "folder"));
+    writeFileSync(join(repo, "folder/b.txt"), "moved\n");
+    runGit(repo, ["add", "folder"]);
+    runGit(repo, ["commit", "-qm", "folder"]);
+    runGit(repo, ["mv", "folder/b.txt", "renamed.txt"]);
+    rmSync(join(repo, "folder"), { recursive: true, force: true });
+    writeFileSync(join(repo, "folder"), "untracked\n");
+    const index = runGit(repo, ["ls-files", "--stage"]);
+    const source = gitSource(repo, ["--cached"]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const refused = await postWrite(server, source, { action: "revert", path: "renamed.txt" });
+    expect(refused.status).toBe(422);
+    expect(await refused.text()).toContain("folder has unstaged changes");
+    expect(readFileSync(join(repo, "folder"), "utf8")).toBe("untracked\n");
+    expect(runGit(repo, ["ls-files", "--stage"])).toBe(index);
+  });
+
+  test("reverts a staged rename that replaced its own folder", async () => {
+    const repo = createWritableRepo();
+    mkdirSync(join(repo, "folder"));
+    writeFileSync(join(repo, "folder/b.txt"), "moved\n");
+    runGit(repo, ["add", "folder"]);
+    runGit(repo, ["commit", "-qm", "folder"]);
+    rmSync(join(repo, "folder"), { recursive: true });
+    writeFileSync(join(repo, "folder"), "moved\n");
+    runGit(repo, ["add", "-A", "folder"]);
+    const source = gitSource(repo, ["--cached"]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const reverted = await postWrite(server, source, { action: "revert", path: "folder" });
+    expect(reverted.status).toBe(200);
+    expect(readFileSync(join(repo, "folder/b.txt"), "utf8")).toBe("moved\n");
+  });
+
+  test("refuses to revert a capitalization rename over a separate file at the old path", async () => {
+    const repo = createWritableRepo();
+    if (existsSync(join(repo, "A.txt"))) return; // Both names are one file here.
+    runGit(repo, ["config", "core.ignorecase", "true"]);
+    runGit(repo, ["restore", "a.txt"]);
+    runGit(repo, ["mv", "a.txt", "A.txt"]);
+    writeFileSync(join(repo, "a.txt"), "recreated\n");
+    const index = runGit(repo, ["ls-files", "--stage"]);
+    const source = gitSource(repo, ["--cached"]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const refused = await postWrite(server, source, { action: "revert", path: "A.txt" });
+    expect(refused.status).toBe(422);
+    expect(await refused.text()).toContain("a.txt has unstaged changes");
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("recreated\n");
+    expect(runGit(repo, ["ls-files", "--stage"])).toBe(index);
+  });
+
+  test("reverts a staged rename that only changes capitalization", async () => {
+    const repo = createWritableRepo();
+    runGit(repo, ["config", "core.ignorecase", "true"]);
+    runGit(repo, ["restore", "a.txt"]);
+    runGit(repo, ["mv", "a.txt", "A.txt"]);
+    const source = gitSource(repo, ["--cached"]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const reverted = await postWrite(server, source, { action: "revert", path: "A.txt" });
+    expect(reverted.status).toBe(200);
+    expect(runGit(repo, ["diff", "--cached"])).toBe("");
   });
 
   test("reverts exactly one displayed cached hunk from the index and worktree", async () => {

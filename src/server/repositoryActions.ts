@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { getFileDiff, LITERAL_PATHS } from "./git.js";
 import {
@@ -106,6 +106,22 @@ export function applyWriteAction(
   const summary = session.files.find((file) => file.path === path);
   const paths =
     summary?.prevPath != null && summary.prevPath !== path ? [path, summary.prevPath] : [path];
+  if (mode === "cached" && action === "revert") {
+    // The restore below overwrites the working copy, and a staged review never
+    // showed its unstaged changes.
+    let changed: string | undefined;
+    try {
+      changed = findUnstagedChange(session.repoRoot, paths);
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+    if (changed) {
+      return {
+        ok: false,
+        error: `${changed} has unstaged changes this review does not show. Nothing was reverted. Stage or discard them first.`,
+      };
+    }
+  }
   const args =
     action === "stage"
       ? ["add", "--", ...paths]
@@ -120,6 +136,90 @@ export function applyWriteAction(
   return result.status === 0
     ? { ok: true }
     : { ok: false, error: result.stderr || `Unable to ${action} ${path}.` };
+}
+
+/** The first of these paths, if any, where restoring HEAD would lose unstaged work. */
+function findUnstagedChange(repoRoot: string, paths: string[]): string | undefined {
+  // Output stays in bytes: a tracked path need not be valid UTF-8.
+  const git = (args: string[], indexFile?: string, input?: Buffer) => {
+    const result = spawnSync("git", ["-C", repoRoot, ...args], {
+      encoding: "buffer",
+      env: indexFile == null ? process.env : { ...process.env, GIT_INDEX_FILE: indexFile },
+      input,
+      maxBuffer: Infinity,
+    });
+    if (result.status !== 0) {
+      throw new Error(result.stderr?.toString() || "Unable to check for unstaged changes.");
+    }
+    return result.stdout;
+  };
+  const list = (options: string[], targets: string[], indexFile?: string) =>
+    git([LITERAL_PATHS, "ls-files", ...options, "-z", "--", ...targets], indexFile)
+      .toString()
+      .split("\0")
+      .filter(Boolean);
+
+  const changed = list(["--modified", "--deleted"], paths)[0];
+  if (changed != null) return changed;
+
+  const entries = list(["-v"], paths).map((entry) => ({ tag: entry[0]!, path: entry.slice(2) }));
+  for (const path of paths) {
+    if (entries.some((entry) => entry.path === path)) continue;
+    const renamedTo = paths.find((other) => other !== path);
+    const occupant = findOccupant(repoRoot, path, renamedTo);
+    if (occupant != null) return occupant;
+  }
+
+  // `--modified` trusts the assume-unchanged and skip-worktree flags, so flagged
+  // files are checked again against a temporary index without the flags.
+  const flagged = entries
+    // `-v` tags skip-worktree entries "S" and lowercases assume-unchanged ones.
+    .filter(({ tag }) => /[a-zS]/.test(tag))
+    // A sparse checkout leaves skip-worktree files out of the working copy.
+    .filter(({ tag, path }) => !/s/i.test(tag) || statOnDisk(repoRoot, path) != null)
+    .map(({ path }) => path);
+  if (flagged.length === 0) return undefined;
+
+  // The restore itself needs the index's directory to be writable; the system
+  // temporary directory may not be.
+  const realIndex = git(["rev-parse", "--git-path", "index"])
+    .toString()
+    .replace(/\r?\n$/, "");
+  const tempDirectory = mkdtempSync(join(dirname(resolve(repoRoot, realIndex)), "diffdeck-index-"));
+  try {
+    const indexFile = join(tempDirectory, "index");
+    const staged = git(["ls-files", "--stage", "-z"]);
+    git(["update-index", "-z", "--index-info"], indexFile, staged);
+    return list(["--modified", "--deleted"], flagged, indexFile)[0];
+  } finally {
+    rmSync(tempDirectory, { recursive: true, force: true });
+  }
+}
+
+/**
+ * What restoring a path missing from the index would overwrite: whatever the disk has
+ * under that name, or a file standing where one of its folders was. The renamed file
+ * itself does not count; a rename that only changes capitalization can leave it there.
+ */
+function findOccupant(repoRoot: string, path: string, renamedTo?: string): string | undefined {
+  for (let target = path; target !== "."; target = dirname(target)) {
+    const found = statOnDisk(repoRoot, target);
+    if (found == null) continue;
+    if (target !== path && found.isDirectory()) return undefined;
+    const renamed = renamedTo == null ? undefined : statOnDisk(repoRoot, renamedTo);
+    return found.dev === renamed?.dev && found.ino === renamed?.ino ? undefined : target;
+  }
+  return undefined;
+}
+
+function statOnDisk(repoRoot: string, path: string) {
+  try {
+    return lstatSync(resolve(repoRoot, path), { bigint: true });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return undefined;
+    throw error;
+  }
 }
 
 function capitalize(value: string): string {
