@@ -15,13 +15,14 @@ export function DependencyDiff({
   header: React.ReactNode;
   source: React.ReactNode;
 }) {
-  const [showSource, setShowSource] = useState(false);
+  const [sourceChoice, setSourceChoice] = useState<boolean | null>(null);
   const changes = useMemo(() => summarizeDependencyDiff(fileDiff), [fileDiff]);
+  const showSource = sourceChoice ?? changes.length === 0;
   if (showSource) {
     return (
       <div>
         <div className="flex justify-end border-b border-border p-2">
-          <Button variant="outline" onClick={() => setShowSource(false)} className="h-7 text-xs">
+          <Button variant="outline" onClick={() => setSourceChoice(false)} className="h-7 text-xs">
             Show package summary
           </Button>
         </div>
@@ -38,7 +39,7 @@ export function DependencyDiff({
             Dependency changes{" "}
             <span className="font-normal text-muted-foreground">({changes.length})</span>
           </p>
-          <Button variant="outline" onClick={() => setShowSource(true)} className="h-7 text-xs">
+          <Button variant="outline" onClick={() => setSourceChoice(true)} className="h-7 text-xs">
             Show source diff
           </Button>
         </div>
@@ -50,7 +51,9 @@ export function DependencyDiff({
           <Virtuoso
             aria-label="Dependency change list"
             data={changes}
-            computeItemKey={(_index, change) => change.name}
+            computeItemKey={(_index, change) =>
+              JSON.stringify([change.name, change.oldVersion, change.newVersion])
+            }
             itemContent={(_index, change) => <DependencyChangeRow change={change} />}
             style={{ height: Math.min(560, Math.max(36, changes.length * 36)) }}
             className="overflow-hidden rounded-md border border-border"

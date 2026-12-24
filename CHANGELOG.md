@@ -11,6 +11,10 @@ All notable changes to DiffDeck. Versions follow [Semantic Versioning](https://s
   is still included, and open notes and the JSON packet are unchanged.
 - **Conflict marker text is not mistaken for a merge conflict.** Only files Git lists as unmerged
   open in the conflict view, so a guide or fixture containing markers shows its real change.
+- **Dependency summaries name the package that changed.** `package-lock.json` rows show the installed
+  package instead of `version`, `resolved` or `integrity`, and staged or commit-range `package.json`
+  reviews no longer list scripts or the project's own version. When the package or section cannot be
+  determined, the source diff opens instead.
 
 ## [0.10.0] — 2026-12-22
 
