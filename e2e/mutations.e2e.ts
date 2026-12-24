@@ -286,6 +286,23 @@ test("new files left out of the diff are named until they are added", async ({
   }
 });
 
+test("a new file's name and command keep every space on screen", async ({ diagnostics, page }) => {
+  void diagnostics;
+  const fixture = createRepo({ "a.txt": "one\n" }, { "Meeting  notes.md": "# Notes\n" });
+  const server = await launchDiffdeck(fixture.repo);
+  try {
+    await page.goto(`${server.baseURL}/`);
+    const notice = page.getByRole("region", { name: "New files not in this diff" });
+    // innerText is the text as rendered and copied; toHaveText would ignore collapsed spaces.
+    expect(await notice.getByRole("listitem").innerText()).toBe("Meeting  notes.md");
+    expect(await notice.getByRole("code").innerText()).toBe("git add -N -- 'Meeting  notes.md'");
+  } finally {
+    await page.goto("about:blank");
+    await server.stop();
+    fixture.cleanup();
+  }
+});
+
 test("the terminal packet reaches CLI stdout and a missing editor explains itself", async ({
   diagnostics,
   page,

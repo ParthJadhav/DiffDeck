@@ -395,7 +395,7 @@ function NewFilesNotice({ command, count, paths }: NewFiles) {
       <p className="font-medium">
         {count} new {count === 1 ? "file is" : "files are"} not in this diff
       </p>
-      <ul className="font-mono" translate="no">
+      <ul className="whitespace-pre-wrap font-mono" translate="no">
         {paths.map((path) => (
           <li key={path}>{path}</li>
         ))}
@@ -404,7 +404,7 @@ function NewFilesNotice({ command, count, paths }: NewFiles) {
       <p className="mt-1">
         To include {unnamed > 0 ? `the first ${paths.length}` : count === 1 ? "it" : "them"}, run:
       </p>
-      <code className="block select-all font-mono" translate="no">
+      <code className="block select-all whitespace-pre-wrap font-mono" translate="no">
         {command}
       </code>
     </section>
