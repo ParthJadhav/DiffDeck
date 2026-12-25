@@ -1,6 +1,6 @@
 import "./nodeCompat.js";
 import { listCommits } from "./commits.js";
-import { processFile, processPatch, type FileContents, type FileDiffMetadata } from "@pierre/diffs";
+import type { FileContents, FileDiffMetadata } from "@pierre/diffs";
 import type { GitStatus } from "@pierre/trees";
 import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -16,13 +16,14 @@ import {
 } from "./pathspecs.js";
 import { DiffdeckError } from "./errors.js";
 import { describeNewFiles } from "./newFiles.js";
+import { processFile, processPatch } from "./patchParser.js";
 import type { DiffBuildOptions, DiffSession } from "./types.js";
 import type { DiffFileSummary, DiffWhitespaceMode } from "./protocol.js";
 import { buildCacheKey } from "./cacheKey.js";
 
 // Node's spawnSync defaults maxBuffer to 1 MB, which is easily exceeded by
-// real-world diffs (huge lockfiles, generated code, binary patches). Allow up
-// to 512 MB so a single oversized file doesn't break the whole session.
+// real-world diffs (huge lockfiles, generated code). Allow up to 512 MB so a
+// single oversized file doesn't break the whole session.
 const GIT_MAX_BUFFER = 512 * 1024 * 1024;
 /**
  * Git reads a path argument as a glob, so `app/[id]/page.tsx` also matches
@@ -145,6 +146,9 @@ const whitespaceFlags: Record<DiffWhitespaceMode, string[]> = {
  * diff.noprefix settings from changing the header format that the normalizer
  * and `git apply` consume. diff.suppressBlankEmpty drops the leading space of
  * blank context lines and diff.relative shortens paths; neither can be parsed.
+ * There is no --binary: Git would encode every changed binary in full, and only
+ * the "Binary files differ" line is read. It implied --patch, which options such
+ * as --compact-summary need to keep the patch.
  */
 function gitDiffArgs(
   diffArgs: readonly string[],
@@ -164,7 +168,7 @@ function gitDiffArgs(
     `--dst-prefix=${reversed ? "a/" : "b/"}`,
     "--find-renames",
     "--submodule=diff",
-    "--binary",
+    "--patch",
     "--no-color",
     "--no-ext-diff",
     ...whitespaceFlags[whitespaceMode],
@@ -675,7 +679,7 @@ function createFileContents(name: string, contents: string): FileContents {
 
 function isBinaryFileDiff(rawFileDiff: string | undefined): boolean {
   if (rawFileDiff == null) return false;
-  return /^(?:GIT binary patch|Binary files .* differ)$/m.test(rawFileDiff);
+  return /^(?:GIT binary patch|Binary files [^\n]* differ)$/m.test(rawFileDiff);
 }
 
 function splitRawDiffFiles(rawDiff: string): string[] {

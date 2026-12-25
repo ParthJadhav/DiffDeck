@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { randomBytes } from "node:crypto";
 import { processPatch } from "@pierre/diffs";
 import {
   mkdirSync,
@@ -452,6 +453,9 @@ describe("buildDiffSession", () => {
     runGit(repo, ["checkout", "-q", "main"]);
     commit("current");
     spawnSync("git", ["-C", repo, "merge", "incoming"], { encoding: "utf8" });
+    expect(buildDiffSession(repo, repo, []).files).toMatchObject([
+      { path: "logo.png", hasMergeConflicts: true, isUndecidedConflict: true },
+    ]);
     writeFileSync(join(repo, "logo.png"), image("combined"));
 
     const session = buildDiffSession(repo, repo, []);
@@ -469,6 +473,27 @@ describe("buildDiffSession", () => {
     runGit(repo, ["config", "diff.relative", "true"]);
     const [file] = buildDiffSession(repo, join(repo, "src"), []).files;
     expect(file).toMatchObject({ path: "src/a.ts", additions: 1, deletions: 1 });
+  });
+
+  test("keeps the contents of a changed binary out of the raw diff", async () => {
+    const repo = await createRepoWithModifiedFile("a.txt");
+    // Line separators are ordinary characters in a file name.
+    const path = "line\u2028separator.bin";
+    writeFileSync(join(repo, path), randomBytes(256 * 1024));
+    runGit(repo, ["add", path]);
+    runGit(repo, ["commit", "-qm", "binary"]);
+    writeFileSync(join(repo, path), randomBytes(256 * 1024));
+
+    for (const args of [[], ["HEAD"], ["--compact-summary"]]) {
+      const session = buildDiffSession(repo, repo, args);
+      expect(session.rawDiff.length).toBeLessThan(1000);
+      // Saved reviews recognize a file by its diff, which has always held short ids for text.
+      expect(session.rawDiff).not.toMatch(/[0-9a-f]{40}/);
+      expect(session.files).toMatchObject([
+        { path: "a.txt", additions: 1, deletions: 1 },
+        { path, isBinary: true },
+      ]);
+    }
   });
 
   test("classifies binary changes and unresolved merge conflicts", () => {

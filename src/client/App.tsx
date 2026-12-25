@@ -236,11 +236,12 @@ function useDiffDeckSessionModel({
 
   // Reset the diff cache during render rather than in an effect: comment
   // reconciliation must never observe diffs fetched for a previous snapshot,
-  // or stale notes would be re-anchored against outdated content.
+  // or stale notes would be re-anchored against outdated content. Only diffs the
+  // new snapshot would send again unchanged are kept.
   const [diffCacheRevision, setDiffCacheRevision] = useState(revision);
   if (diffCacheRevision !== revision) {
     setDiffCacheRevision(revision);
-    resetFileDiffs();
+    resetFileDiffs(session);
   }
 
   const requestSessionFileDiff = useCallback(

@@ -1,12 +1,14 @@
 import { useCallback, useRef, useState } from "react";
 import type { FileDiffMetadata } from "@pierre/diffs/react";
+import type { SessionPayload } from "../../server/protocol.js";
 import { api } from "../lib/api.js";
+import { keepUnchangedDiffs } from "../lib/unchangedDiffs.js";
 
 export interface UseFileDiffResult {
   fileDiffs: Record<string, FileDiffMetadata>;
   fileDiffErrors: Record<string, string>;
   requestPath: (path: string) => void;
-  reset: () => void;
+  reset: (session: SessionPayload) => void;
   retryPath: (path: string) => void;
 }
 
@@ -21,7 +23,7 @@ export function useFileDiff(): UseFileDiffResult {
   const [fileDiffs, setFileDiffs] = useState<Record<string, FileDiffMetadata>>({});
   const [fileDiffErrors, setFileDiffErrors] = useState<Record<string, string>>({});
   const inflightRef = useRef<Set<string>>(new Set());
-  const loadedRef = useRef<Set<string>>(new Set());
+  const loadedRef = useRef<Map<string, FileDiffMetadata>>(new Map());
   const queueRef = useRef<string[]>([]);
   const queuedSetRef = useRef<Set<string>>(new Set());
   const generationRef = useRef(0);
@@ -41,7 +43,7 @@ export function useFileDiff(): UseFileDiffResult {
         .fileDiff(path, controller.signal)
         .then((fileDiff) => {
           if (generationRef.current !== generation) return;
-          loadedRef.current.add(path);
+          loadedRef.current.set(path, fileDiff);
           setFileDiffs((current) => ({ ...current, [path]: fileDiff }));
           setFileDiffErrors((current) => {
             if (!(path in current)) return current;
@@ -77,15 +79,15 @@ export function useFileDiff(): UseFileDiffResult {
     [dispatchNext],
   );
 
-  const reset = useCallback(() => {
+  const reset = useCallback((session: SessionPayload) => {
     generationRef.current += 1;
     for (const controller of controllersRef.current.values()) controller.abort();
     controllersRef.current.clear();
     inflightRef.current.clear();
-    loadedRef.current.clear();
+    loadedRef.current = keepUnchangedDiffs(loadedRef.current, session);
     queueRef.current = [];
     queuedSetRef.current.clear();
-    setFileDiffs({});
+    setFileDiffs(Object.fromEntries(loadedRef.current));
     setFileDiffErrors({});
   }, []);
 

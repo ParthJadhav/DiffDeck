@@ -39,6 +39,7 @@ function normalizeEditorLine(value: unknown): number {
 
 export interface ServerOptions {
   capabilityToken?: string;
+  clientDir?: string;
   editor?: string;
   structural?: boolean;
   structuralCommand?: string;
@@ -101,8 +102,7 @@ export async function startServer(
   host: string,
   options: ServerOptions = {},
 ): Promise<RunningServer> {
-  const clientDir = getClientDir();
-  const indexHtml = getIndexHtml(clientDir);
+  const clientDir = options.clientDir ?? getClientDir();
   const app = express();
   const eventClients = new Set<express.Response>();
   app.use(express.json({ limit: "1mb" }));
@@ -368,10 +368,21 @@ export async function startServer(
     response.json({ ok: true, snapshotId: refreshed.snapshotId } satisfies WriteResult);
   });
 
-  app.use(express.static(clientDir));
+  // Vite puts a content hash in every asset name, so a cached copy can never be out of date.
+  app.use(
+    "/assets",
+    express.static(join(clientDir, "assets"), { immutable: true, index: false, maxAge: "1y" }),
+    (_request, response) => {
+      response.sendStatus(404);
+    },
+  );
+  // index: false leaves "/" to the route below, whose ETag hashes the page. A static ETag is only
+  // size and mtime, which can match across versions when a package manager normalizes mtimes.
+  app.use(express.static(clientDir, { index: false }));
 
   app.get("/{*any}", (_request, response) => {
-    response.type("html").send(indexHtml);
+    response.setHeader("cache-control", "no-cache");
+    response.type("html").send(getIndexHtml(clientDir));
   });
 
   const server = createHttpServer(app);

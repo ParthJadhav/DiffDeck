@@ -11,6 +11,9 @@ export default defineConfig({
     chunkSizeWarningLimit: 800,
     outDir: "dist/client",
     emptyOutDir: true,
+    // Bundled packages are not installed with DiffDeck, so their licences ship here. This
+    // also covers @pierre/diffs in dist/server/patchParser.js.
+    license: { fileName: "licenses.md" },
     rollupOptions: {
       output: {
         manualChunks(id) {

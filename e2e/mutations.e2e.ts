@@ -144,6 +144,41 @@ test("watch events offer manual refresh and honor the auto-refresh setting", asy
   }
 });
 
+test("a refresh loads only the file that changed", async ({ diagnostics, page }) => {
+  void diagnostics;
+  const paths = ["kept-a.txt", "edited.txt", "kept-b.txt"];
+  const fixture = createRepo(
+    Object.fromEntries(paths.map((path) => [path, "before\n"])),
+    Object.fromEntries(paths.map((path) => [path, `first edit of ${path}\n`])),
+  );
+  const server = await launchDiffdeck(fixture.repo);
+  const requested: (string | null)[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === "/api/file-diff") requested.push(url.searchParams.get("path"));
+  });
+  const text = (path: string, value: string) =>
+    page.locator(`[data-file-path="${path}"]`).getByText(value, { exact: true });
+  try {
+    await page.goto(`${server.baseURL}/`);
+    for (const path of paths) await expect(text(path, `first edit of ${path}`)).toBeVisible();
+
+    writeRepoFile(fixture.repo, "edited.txt", "second edit\n");
+    requested.length = 0;
+    await page.getByRole("button", { name: "Refresh diff" }).click();
+    await expect(text("edited.txt", "second edit")).toBeVisible();
+    await expect(text("edited.txt", "first edit of edited.txt")).toHaveCount(0);
+    for (const path of ["kept-a.txt", "kept-b.txt"]) {
+      await expect(text(path, `first edit of ${path}`)).toBeVisible();
+    }
+    expect(requested).toEqual(["edited.txt"]);
+  } finally {
+    await page.goto("about:blank");
+    await server.stop();
+    fixture.cleanup();
+  }
+});
+
 test("a change made while the watch connection is down is noticed on reconnect", async ({
   page,
 }) => {
