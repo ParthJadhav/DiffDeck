@@ -58,6 +58,47 @@ test("file headers show the folder and the same counts as the list", async ({
   await expect(large.locator(".app-file-header")).toContainText("+1,200Viewed");
 });
 
+test("a phone-width header wraps instead of cutting the file name off", async ({ page }) => {
+  const conflicted = "src/session.test.ts";
+  const ordinary = "src/authenticationService.test.ts";
+  const fixture = createRepo({ [conflicted]: "base\n", [ordinary]: "base\n" });
+  const { repo } = fixture;
+  // Deleted on one side and edited on the other, which shows the conflict badge.
+  git(repo, "checkout", "-qb", "incoming");
+  git(repo, "rm", "-q", conflicted);
+  git(repo, "commit", "-qm", "delete");
+  git(repo, "checkout", "-q", "main");
+  writeRepoFile(repo, conflicted, "current\n");
+  git(repo, "commit", "-qam", "edit");
+  try {
+    git(repo, "merge", "incoming");
+  } catch {
+    // The conflict is the fixture.
+  }
+  writeRepoFile(repo, ordinary, "changed\n");
+  const server = await launchDiffdeck(repo);
+  try {
+    await page.setViewportSize({ height: 812, width: 375 });
+    for (const path of [conflicted, ordinary]) {
+      await page.goto(`${server.baseURL}/?file=${encodeURIComponent(path)}`);
+      const header = page.locator(`[data-file-path="${path}"] .app-file-header`);
+      await expect(header.getByText("Conflict")).toHaveCount(path === conflicted ? 1 : 0);
+      // The line of its own has room for the folder too.
+      await expect(header.locator(".app-path-label")).toHaveText(path);
+      const cutOff = await header
+        .locator(".app-path-token")
+        .evaluateAll((tokens) => tokens.some((token) => token.scrollWidth > token.clientWidth));
+      expect(cutOff).toBe(false);
+      const chevron = await header.getByRole("button", { name: `Collapse ${path}` }).boundingBox();
+      expect(chevron?.width).toBe(28);
+    }
+  } finally {
+    await page.goto("about:blank");
+    await server.stop();
+    fixture.cleanup();
+  }
+});
+
 test("the selected image mode is lighter than its track in the dark theme", async ({
   diagnostics,
   page,

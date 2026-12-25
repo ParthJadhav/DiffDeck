@@ -55,7 +55,7 @@ export function CustomFileHeader({
           aria-label={collapsed ? `Expand ${fileDiff.name}` : `Collapse ${fileDiff.name}`}
           aria-pressed={collapsed}
           onClick={() => onCollapsedChange(!collapsed)}
-          className="size-7 text-muted-foreground"
+          className="size-7 shrink-0 text-muted-foreground"
         >
           <ChevronRight
             aria-hidden="true"
@@ -194,9 +194,8 @@ function measureVariant(
   return width;
 }
 
-function getAvailableWidth(el: HTMLElement): number {
-  const parent = el.parentElement;
-  if (!parent) return Number.POSITIVE_INFINITY;
+/** The width that everything beside the label takes up in its parent. */
+function getTakenWidth(el: HTMLElement, parent: HTMLElement): number {
   const style = getComputedStyle(parent);
   const padding = parseFloat(style.paddingLeft || "0") + parseFloat(style.paddingRight || "0");
   const gap = parseFloat(style.columnGap || style.gap || "0");
@@ -208,7 +207,7 @@ function getAvailableWidth(el: HTMLElement): number {
     used += child.getBoundingClientRect().width;
   }
   const totalGaps = Math.max(0, visible.length - 1);
-  return Math.max(0, parent.clientWidth - padding - used - totalGaps * gap);
+  return padding + used + totalGaps * gap;
 }
 
 function PathLabel({ path }: { path: string }) {
@@ -228,7 +227,12 @@ function PathLabel({ path }: { path: string }) {
       ctx.font = getCanvasFont(el);
       const rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
       const separatorPaddingPx = rootFontSize * 0.35;
-      const available = getAvailableWidth(el);
+      const taken = getTakenWidth(el, parent);
+      // The bare name sets the parent's basis, so a narrow header wraps the
+      // counts and actions below it before it cuts the name off.
+      const nameWidth = measureVariant(variants[variants.length - 1]!, ctx, separatorPaddingPx);
+      parent.style.flexBasis = `${Math.ceil(taken + nameWidth)}px`;
+      const available = Math.max(0, parent.clientWidth - taken);
       let chosen = variants.length - 1;
       for (let i = 0; i < variants.length; i++) {
         const width = measureVariant(variants[i]!, ctx, separatorPaddingPx);
