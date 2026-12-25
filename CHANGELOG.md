@@ -4,6 +4,12 @@ All notable changes to DiffDeck. Versions follow [Semantic Versioning](https://s
 
 ## [Unreleased]
 
+### Changed
+
+- **Installing downloads far less.** The package now installs only Express and `open` as dependencies;
+  everything else was already built in. Licences of the bundled packages ship in
+  `dist/client/licenses.md`.
+
 ### Fixed
 
 - **Resolved and stale notes are marked in the Markdown handoff.** They used to read as active

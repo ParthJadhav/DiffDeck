@@ -1,6 +1,6 @@
 import "./nodeCompat.js";
 import { listCommits } from "./commits.js";
-import { processFile, processPatch, type FileContents, type FileDiffMetadata } from "@pierre/diffs";
+import type { FileContents, FileDiffMetadata } from "@pierre/diffs";
 import type { GitStatus } from "@pierre/trees";
 import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -16,6 +16,7 @@ import {
 } from "./pathspecs.js";
 import { DiffdeckError } from "./errors.js";
 import { describeNewFiles } from "./newFiles.js";
+import { processFile, processPatch } from "./patchParser.js";
 import type { DiffBuildOptions, DiffSession } from "./types.js";
 import type { DiffFileSummary, DiffWhitespaceMode } from "./protocol.js";
 import { buildCacheKey } from "./cacheKey.js";
