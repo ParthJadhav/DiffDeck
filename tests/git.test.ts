@@ -331,6 +331,42 @@ describe("buildDiffSession", () => {
     });
   });
 
+  test("a conflict inside a submodule is not one of this repository's", async () => {
+    const source = await createRepoWithModifiedFile("inner.txt");
+    runGit(source, ["branch", "-M", "main"]);
+    runGit(source, ["commit", "-qam", "current"]);
+    const repo = await createRepoWithModifiedFile("a.txt");
+    runGit(repo, ["-c", "protocol.file.allow=always", "submodule", "add", "-q", source, "lib"]);
+    runGit(repo, ["commit", "-qm", "add submodule"]);
+    const submodule = join(repo, "lib");
+    writeFileSync(join(submodule, "inner.txt"), "local\n");
+    const pick = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
+    runGit(submodule, [...pick, "commit", "-qam", "local"]);
+    runGit(submodule, ["checkout", "-q", "HEAD~2"]);
+    spawnSync("git", ["-C", submodule, ...pick, "cherry-pick", "main"], { encoding: "utf8" });
+    expect(runGit(submodule, ["ls-files", "-u"])).not.toBe("");
+
+    for (const args of [[], ["HEAD"], ["--cached"]]) {
+      const session = buildDiffSession(repo, repo, args);
+      expect(session.unresolvedFiles.size).toBe(0);
+      expect(session.files.some((file) => file.hasMergeConflicts)).toBe(false);
+    }
+  });
+
+  test("looks for conflicted paths only when the index holds a conflict", async () => {
+    const repo = await createRepoWithModifiedFile("a.txt");
+    const trace = join(repo, ".git/trace.log");
+    process.env.GIT_TRACE = trace;
+    try {
+      expect(buildDiffSession(repo, repo, []).files).toHaveLength(1);
+    } finally {
+      delete process.env.GIT_TRACE;
+    }
+    const commands = readFileSync(trace, "utf8");
+    expect(commands).toContain("ls-files -u");
+    expect(commands).not.toContain("--diff-filter=U");
+  });
+
   test("does not report conflicts when the reviewer's filter hides every change", () => {
     const repo = mkdtempSync(join(tmpdir(), "diffdeck-filter-"));
     tempRepos.push(repo);
