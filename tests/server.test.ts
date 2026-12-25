@@ -8,7 +8,9 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1030,6 +1032,63 @@ describe("server capabilities", () => {
     expect(await (await fetch(`${server.url}api/session`)).json()).toMatchObject({
       snapshotId: refreshed.snapshotId,
     });
+  });
+});
+
+describe("client files", () => {
+  async function startWithClient(): Promise<{ base: string; clientDir: string }> {
+    const clientDir = mkdtempSync(join(tmpdir(), "diffdeck-client-"));
+    repos.push(clientDir);
+    mkdirSync(join(clientDir, "assets"));
+    writeFileSync(join(clientDir, "index.html"), "<!doctype html><title>one</title>");
+    writeFileSync(join(clientDir, "assets", "index-a1b2c3d4.js"), "export {};\n");
+    const server = await startServer(fakeSource(createSession("client")), 0, "127.0.0.1", {
+      clientDir,
+    });
+    servers.push(server);
+    return { base: server.url.replace(/\/$/, ""), clientDir };
+  }
+
+  test("lets browsers keep hashed assets without checking them again", async () => {
+    const { base } = await startWithClient();
+    const asset = await fetch(`${base}/assets/index-a1b2c3d4.js`);
+    expect(asset.status).toBe(200);
+    expect(asset.headers.get("content-type")).toContain("javascript");
+    expect(asset.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+  });
+
+  test("reports a missing asset instead of serving the page or caching it", async () => {
+    const { base } = await startWithClient();
+    for (const path of ["/assets/index-00000000.js", "/assets/"]) {
+      const missing = await fetch(`${base}${path}`);
+      expect(missing.status).toBe(404);
+      expect(missing.headers.get("cache-control")).toBeNull();
+      expect(await missing.text()).not.toContain("<!doctype html>");
+    }
+  });
+
+  test("revalidates the page by content on every path", async () => {
+    const { base, clientDir } = await startWithClient();
+    const index = join(clientDir, "index.html");
+    const { atime, mtime } = statSync(index);
+    const etags: string[] = [];
+    for (const path of ["/", "/some/deep/link?file=a.txt"]) {
+      const page = await fetch(`${base}${path}`);
+      expect(page.status).toBe(200);
+      expect(page.headers.get("cache-control")).toBe("no-cache");
+      expect(await page.text()).toContain("<title>one</title>");
+      const etag = page.headers.get("etag") ?? "";
+      const unchanged = await fetch(`${base}${path}`, { headers: { "if-none-match": etag } });
+      expect(unchanged.status).toBe(304);
+      etags.push(etag);
+    }
+
+    // A new version with the same size and mtime must still replace the cached page.
+    writeFileSync(index, "<!doctype html><title>two</title>");
+    utimesSync(index, atime, mtime);
+    const upgraded = await fetch(`${base}/`, { headers: { "if-none-match": etags[0] ?? "" } });
+    expect(upgraded.status).toBe(200);
+    expect(await upgraded.text()).toContain("<title>two</title>");
   });
 });
 

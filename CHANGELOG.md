@@ -18,6 +18,15 @@ All notable changes to DiffDeck. Versions follow [Semantic Versioning](https://s
 - **Large changed binaries no longer slow every read.** DiffDeck asked Git to encode their full
   contents, which it never used. A review containing a binary asks once to mark that file viewed and
   to confirm its summary again after upgrading; text files keep their state.
+- **Refreshing keeps files that did not change on screen.** A refresh, watch update, whitespace
+  change, stage or revert used to reload every visible file. Now only files whose diff changed load
+  again.
+
+### Changed
+
+- **Page reloads skip files the browser already has.** Scripts and styles have a content hash in
+  their name, so browsers now keep them instead of checking each one on every reload. The page itself
+  is still checked, and a script or style that no longer exists returns 404 instead of the page.
 
 ## [0.10.0] — 2026-12-22
 
