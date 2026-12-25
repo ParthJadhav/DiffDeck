@@ -15,6 +15,9 @@ All notable changes to DiffDeck. Versions follow [Semantic Versioning](https://s
   package instead of `version`, `resolved` or `integrity`, and staged or commit-range `package.json`
   reviews no longer list scripts or the project's own version. When the package or section cannot be
   determined, the source diff opens instead.
+- **Large changed binaries no longer slow every read.** DiffDeck asked Git to encode their full
+  contents, which it never used. A review containing a binary asks once to mark that file viewed and
+  to confirm its summary again after upgrading; text files keep their state.
 - **Refreshing keeps files that did not change on screen.** A refresh, watch update, whitespace
   change, stage or revert used to reload every visible file. Now only files whose diff changed load
   again.
@@ -24,6 +27,9 @@ All notable changes to DiffDeck. Versions follow [Semantic Versioning](https://s
 - **Page reloads skip files the browser already has.** Scripts and styles have a content hash in
   their name, so browsers now keep them instead of checking each one on every reload. The page itself
   is still checked, and a script or style that no longer exists returns 404 instead of the page.
+- **Installing downloads far less.** The package now installs only Express and `open` as dependencies;
+  everything else was already built in. Licences of the bundled packages ship in
+  `dist/client/licenses.md`.
 
 ## [0.10.0] — 2026-12-22
 

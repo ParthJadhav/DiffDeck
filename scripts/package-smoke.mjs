@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,7 +41,20 @@ try {
     { cwd: temporaryRoot, stdio: "pipe" },
   );
 
-  const binary = join(installRoot, "node_modules", ".bin", "diffdeck");
+  // The build bundles everything but Express and open, so these would only slow the install.
+  const installedModules = join(installRoot, "node_modules");
+  for (const name of ["react", "shiki", "@pierre/diffs"]) {
+    if (existsSync(join(installedModules, name)))
+      throw new Error(`Installing the package also installed ${name}, which is already bundled.`);
+  }
+  const licenses = readFileSync(
+    join(installedModules, "@parthj", "diffdeck", "dist", "client", "licenses.md"),
+    "utf8",
+  );
+  if (!licenses.includes("@pierre/diffs") || !licenses.includes("Apache License"))
+    throw new Error("The package is missing the licences of its bundled dependencies.");
+
+  const binary = join(installedModules, ".bin", "diffdeck");
   const version = execFileSync(binary, ["--version"], { encoding: "utf8" }).trim();
   if (version !== expectedVersion)
     throw new Error(`Installed binary reported version ${version}, expected ${expectedVersion}.`);
