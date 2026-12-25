@@ -17,8 +17,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
-    name: Check
+  verify:
+    name: Verify / ${{ matrix.suite }}
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [core, tester-army, 1/5, 2/5, 3/5, 4/5, 5/5]
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -34,29 +38,48 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Setup Node for tester-army e2e
+      - name: Setup Node
         uses: actions/setup-node@v5
         with:
           node-version: 24
 
-      - name: Install Google Chrome
-        run: bunx playwright install --with-deps chrome
+      # The Node 24 package job already runs the same tarball smoke as bun run check.
+      - name: Check types, lint, format, fixtures, coverage, build and pack
+        if: matrix.suite == 'core'
+        run: bun run check:core
 
-      # `check` is the full release gate: typecheck, lint, format, unit
-      # tests, fixtures, build, packaging, and the complete Chrome Playwright and tester-army e2e
-      # suites (flows, mutations, visual, and repository regressions).
-      - name: Full check including both Chrome e2e suites
-        run: bun run check
+      - name: Prepare Google Chrome and Playwright video recording
+        if: matrix.suite != 'core'
+        run: |
+          if google-chrome --version; then
+            bunx playwright install ffmpeg
+          else
+            bunx playwright install --with-deps chrome
+          fi
+
+      - name: Build for browser tests
+        if: matrix.suite != 'core'
+        run: bun run build
+
+      - name: Run tester-army in Chrome
+        if: matrix.suite == 'tester-army'
+        run: bun run test:army:built
+
+      # Split by test, keeping one worker and a private fixture server per runner.
+      - name: Run Playwright in Chrome
+        if: matrix.suite != 'core' && matrix.suite != 'tester-army'
+        run: bun run test:e2e:built --fully-parallel --shard=${{ matrix.suite }}
 
       - name: Upload Playwright traces and report on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-artifacts
+          name: playwright-artifacts-${{ strategy.job-index }}
           path: |
             playwright-report
             test-results
             .e2e
+          include-hidden-files: true
           retention-days: 7
           if-no-files-found: ignore
 
@@ -91,3 +114,16 @@ jobs:
 
       - name: Install tarball and exercise actual bin symlink
         run: bun run smoke:package
+
+  # Keep the existing required check and fail it if any part of the gate failed or skipped.
+  check:
+    name: Check
+    needs: [verify, package-smoke]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every suite and package smoke test to pass
+        run: |
+          test "${{ needs.verify.result }}" = success
+          test "${{ needs.package-smoke.result }}" = success

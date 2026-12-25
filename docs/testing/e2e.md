@@ -40,8 +40,11 @@ same fixed port.
 The published web engine does not accept `channel` or `executablePath`. The supported
 `BrowserProvider` in `e2e-army/chrome-provider.ts` launches Playwright with `channel: "chrome"` and
 leases its local CDP endpoint to the engine. Missing Chrome fails launch; there is no Chromium
-fallback. `DIFFDECK_E2E_HEADED=1` controls this provider's visible browser. CI installs Chrome and
-uses Node 24 before running `check`.
+fallback. `DIFFDECK_E2E_HEADED=1` controls this provider's visible browser. CI uses Node 24 and the
+runner's Google Chrome, installing it if missing.
+Playwright shards and tester-army each build and run on a separate runner with one worker.
+The `Check` job requires those suites, `check:core`, and the Node 20 and 24 package smoke tests.
+Local and release runs of `bun run check` still run the full gate sequentially.
 
 ## Flow coverage
 
