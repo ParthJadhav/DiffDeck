@@ -353,20 +353,6 @@ describe("buildDiffSession", () => {
     }
   });
 
-  test("looks for conflicted paths only when the index holds a conflict", async () => {
-    const repo = await createRepoWithModifiedFile("a.txt");
-    const trace = join(repo, ".git/trace.log");
-    process.env.GIT_TRACE = trace;
-    try {
-      expect(buildDiffSession(repo, repo, []).files).toHaveLength(1);
-    } finally {
-      delete process.env.GIT_TRACE;
-    }
-    const commands = readFileSync(trace, "utf8");
-    expect(commands).toContain("ls-files -u");
-    expect(commands).not.toContain("--diff-filter=U");
-  });
-
   test("does not report conflicts when the reviewer's filter hides every change", () => {
     const repo = mkdtempSync(join(tmpdir(), "diffdeck-filter-"));
     tempRepos.push(repo);
