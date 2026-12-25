@@ -107,6 +107,8 @@ export interface DiffWorkspaceProps {
   sessionRevision: number;
   showLineNumbers: boolean;
   themeType: ThemeChoice;
+  /** Changed files before the review filters hide any. */
+  totalFileCount: number;
   viewedFilePaths: ReadonlySet<string>;
 }
 
@@ -144,6 +146,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
     sessionRevision,
     showLineNumbers,
     themeType,
+    totalFileCount,
     viewedFilePaths,
   } = props;
 
@@ -203,6 +206,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
   );
 
   if (selectedFile == null) {
+    const allFiltered = files.length === 0 && totalFileCount > 0;
     return (
       <main
         id="main"
@@ -214,10 +218,16 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
           <Card className="max-w-sm">
             <CardHeader>
               <h1 className="text-xl font-semibold leading-none tracking-normal">
-                No diff to render
+                {allFiltered ? "Every file is hidden" : "No diff to render"}
               </h1>
               <CardDescription className="leading-relaxed">
-                {onlyNewFiles ? (
+                {allFiltered ? (
+                  totalFileCount === 1 ? (
+                    "The review filters hide the only changed file."
+                  ) : (
+                    `The review filters hide all ${totalFileCount} files.`
+                  )
+                ) : onlyNewFiles ? (
                   "Only new files exist here. The Files list names them and shows the command that includes them."
                 ) : (
                   <>
@@ -502,7 +512,9 @@ function useFileDiffSectionModel({
     (metadataFileDiff: FileDiffMetadata) => (
       <CustomFileHeader
         actions={headerActions}
+        additions={file.additions}
         collapsed={collapsed}
+        deletions={file.deletions}
         fileDiff={metadataFileDiff}
         hasMergeConflicts={file.hasMergeConflicts === true}
         onCollapsedChange={handleHeaderCollapsedChange}
@@ -512,6 +524,8 @@ function useFileDiffSectionModel({
     ),
     [
       collapsed,
+      file.additions,
+      file.deletions,
       file.hasMergeConflicts,
       handleHeaderCollapsedChange,
       handleHeaderViewedChange,
@@ -691,6 +705,8 @@ function useFileDiffSectionModel({
     () => ({
       ...diffOptions,
       collapsed,
+      // The dependency card draws the header above its own toggle row.
+      disableFileHeader: isDependencyPath(filePath) && !collapsed,
       enableGutterUtility: !hasOpenCommentForm,
       enableLineSelection: !hasOpenCommentForm,
       // Pierre 1.2 routes gutter-button pointer events through this callback.
@@ -700,7 +716,14 @@ function useFileDiffSectionModel({
       onLineSelectionEnd: handleLineSelectionEnd,
       onPostRender: handlePostRender,
     }),
-    [collapsed, diffOptions, handleLineSelectionEnd, handlePostRender, hasOpenCommentForm],
+    [
+      collapsed,
+      diffOptions,
+      filePath,
+      handleLineSelectionEnd,
+      handlePostRender,
+      hasOpenCommentForm,
+    ],
   );
 
   const renderCommentAnnotation = useCallback(
@@ -820,6 +843,7 @@ function FileDiffSectionView({
         file={unresolvedState.file}
         options={{
           ...fileDiffOptions,
+          disableFileHeader: false,
           hunkSeparators: "line-info-basic",
           mergeConflictActionsType: "default",
           maxContextLines: 3,
@@ -840,14 +864,16 @@ function FileDiffSectionView({
       <>
         <CustomFileHeader
           actions={headerActions}
+          additions={file.additions}
           collapsed={collapsed}
+          deletions={file.deletions}
           fileDiff={headerStub}
           onCollapsedChange={handleHeaderCollapsedChange}
           onViewedChange={handleHeaderViewedChange}
           viewed={viewed}
         />
         {collapsed ? null : imageMimeType(file.path) != null ? (
-          <ImageDiff path={file.path} />
+          <ImageDiff gitStatus={file.gitStatus} path={file.path} />
         ) : (
           <UnsupportedFileBody
             title="Binary file not shown"
@@ -863,7 +889,9 @@ function FileDiffSectionView({
     return (
       <CustomFileHeader
         actions={headerActions}
+        additions={file.additions}
         collapsed
+        deletions={file.deletions}
         fileDiff={headerStub}
         onCollapsedChange={handleHeaderCollapsedChange}
         onViewedChange={handleHeaderViewedChange}
@@ -921,7 +949,9 @@ function FileDiffSectionView({
       <>
         <CustomFileHeader
           actions={headerActions}
+          additions={file.additions}
           collapsed={collapsed}
+          deletions={file.deletions}
           fileDiff={fileDiff}
           onCollapsedChange={handleHeaderCollapsedChange}
           onViewedChange={handleHeaderViewedChange}
@@ -936,20 +966,12 @@ function FileDiffSectionView({
     );
   }
 
+  const isDependencyCard = isDependencyPath(file.path) && !collapsed;
   const sourceDiff = isHeavyFile ? (
     <HeavyFileDiff
       collapsed={collapsed}
       fileDiff={fileDiff}
-      header={
-        <CustomFileHeader
-          actions={headerActions}
-          collapsed={collapsed}
-          fileDiff={fileDiff}
-          onCollapsedChange={handleHeaderCollapsedChange}
-          onViewedChange={handleHeaderViewedChange}
-          viewed={viewed}
-        />
-      }
+      header={isDependencyCard ? null : renderHeader(fileDiff)}
     />
   ) : (
     <FileDiff
@@ -958,11 +980,11 @@ function FileDiffSectionView({
       selectedLines={selectedLines}
       lineAnnotations={commentAnnotations}
       renderAnnotation={renderCommentAnnotation}
-      renderCustomHeader={renderHeader}
+      renderCustomHeader={isDependencyCard ? undefined : renderHeader}
     />
   );
 
-  return isDependencyPath(file.path) && !collapsed ? (
+  return isDependencyCard ? (
     <DependencyDiff fileDiff={fileDiff} header={renderHeader(fileDiff)} source={sourceDiff} />
   ) : (
     sourceDiff
