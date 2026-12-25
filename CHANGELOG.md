@@ -16,6 +16,12 @@ All notable changes to DiffDeck. Versions follow [Semantic Versioning](https://s
   reviews no longer list scripts or the project's own version. When the package or section cannot be
   determined, the source diff opens instead.
 
+### Changed
+
+- **Page reloads skip files the browser already has.** Scripts and styles have a content hash in
+  their name, so browsers now keep them instead of checking each one on every reload. The page itself
+  is still checked, and a script or style that no longer exists returns 404 instead of the page.
+
 ## [0.10.0] — 2026-12-22
 
 Every changed file shows up in the review, writes touch only the file you picked, and notes can be
