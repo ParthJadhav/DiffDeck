@@ -946,11 +946,10 @@ export function buildDiffSessionFromRawDiff(
   const currentDirectoryDisplay =
     relativeDirectory.length === 0 || relativeDirectory.startsWith("..") ? "." : relativeDirectory;
 
-  const allConflicts = listIndexConflicts(repoRoot);
-  // This diff scans the whole worktree, so skip it when the index holds no conflict.
-  const unmergedPaths = allConflicts?.size === 0 ? [] : getUnmergedPaths(repoRoot, diffArgs);
   // Marker text alone is not a conflict: a Git guide or a test fixture can contain it.
-  const indexConflicts = readsWorkingTree(diffArgs) ? allConflicts : null;
+  const indexConflicts = readsWorkingTree(diffArgs) ? listIndexConflicts(repoRoot) : null;
+  // This diff scans the whole worktree, so skip it when the index holds no conflict.
+  const unmergedPaths = indexConflicts?.size === 0 ? [] : getUnmergedPaths(repoRoot, diffArgs);
   // Reviews of the index have no resolution to show yet, and Git already
   // prints ordinary patches when it compares the worktree with a revision.
   const comparesWithIndex = getComparison(diffArgs) === "worktree";
