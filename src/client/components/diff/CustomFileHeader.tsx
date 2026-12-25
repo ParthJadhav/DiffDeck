@@ -1,12 +1,14 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { FileDiffMetadata } from "@pierre/diffs/react";
-import { CheckSquare2, ChevronRight, Square } from "lucide-react";
+import { Check, ChevronRight } from "lucide-react";
 import { cn } from "../../lib/cn.js";
 import { Badge } from "../ui/badge.js";
 import { Button } from "../ui/button.js";
 
 export function CustomFileHeader({
+  additions,
   collapsed,
+  deletions,
   fileDiff,
   hasMergeConflicts = false,
   onCollapsedChange,
@@ -14,7 +16,9 @@ export function CustomFileHeader({
   actions,
   viewed,
 }: {
+  additions: number;
   collapsed: boolean;
+  deletions: number;
   fileDiff: FileDiffMetadata;
   hasMergeConflicts?: boolean;
   onCollapsedChange: (next: boolean) => void;
@@ -22,16 +26,19 @@ export function CustomFileHeader({
   viewed: boolean;
   actions?: ReactNode;
 }) {
+  // Git reports no totals for conflicted files, so their hunks are counted.
   const counts = useMemo(
     () =>
-      fileDiff.hunks.reduce(
-        (total, hunk) => ({
-          additions: total.additions + hunk.additionLines,
-          deletions: total.deletions + hunk.deletionLines,
-        }),
-        { additions: 0, deletions: 0 },
-      ),
-    [fileDiff.hunks],
+      additions > 0 || deletions > 0
+        ? { additions, deletions }
+        : fileDiff.hunks.reduce(
+            (total, hunk) => ({
+              additions: total.additions + hunk.additionLines,
+              deletions: total.deletions + hunk.deletionLines,
+            }),
+            { additions: 0, deletions: 0 },
+          ),
+    [additions, deletions, fileDiff.hunks],
   );
 
   return (
@@ -41,14 +48,14 @@ export function CustomFileHeader({
         !collapsed && "app-file-header-open",
       )}
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 flex-[1_1_8rem] items-center gap-2">
         <Button
           variant="ghost"
           size="icon"
           aria-label={collapsed ? `Expand ${fileDiff.name}` : `Collapse ${fileDiff.name}`}
           aria-pressed={collapsed}
           onClick={() => onCollapsedChange(!collapsed)}
-          className="size-7 text-muted-foreground"
+          className="size-7 shrink-0 text-muted-foreground"
         >
           <ChevronRight
             aria-hidden="true"
@@ -65,20 +72,22 @@ export function CustomFileHeader({
           </Badge>
         ) : null}
       </div>
-      <div className="flex shrink-0 items-center gap-1">
-        <span className="flex items-center gap-1.5 font-mono text-[11.5px] leading-none tabular-nums">
-          {counts.deletions > 0 ? (
-            <span className="text-diff-deleted">-{counts.deletions}</span>
-          ) : null}
-          {counts.additions > 0 ? (
-            <span className="text-diff-added">+{counts.additions}</span>
-          ) : null}
-        </span>
+      <div className="ml-auto flex shrink-0 items-center gap-1">
         {/* Occasional actions hold their space but stay invisible until the row
             is hovered, focused, or selected, so 79 file headers do not each
             render a permanent cluster of icons. */}
         {actions != null ? (
           <div className="app-file-actions flex items-center">{actions}</div>
+        ) : null}
+        {counts.additions > 0 || counts.deletions > 0 ? (
+          <span className="relative top-px flex items-center gap-1.5 font-mono text-[11.5px] leading-none tabular-nums">
+            {counts.additions > 0 ? (
+              <span className="text-diff-added">+{counts.additions.toLocaleString()}</span>
+            ) : null}
+            {counts.deletions > 0 ? (
+              <span className="text-diff-deleted">−{counts.deletions.toLocaleString()}</span>
+            ) : null}
+          </span>
         ) : null}
         <ViewedButton
           filePath={fileDiff.name}
@@ -185,9 +194,8 @@ function measureVariant(
   return width;
 }
 
-function getAvailableWidth(el: HTMLElement): number {
-  const parent = el.parentElement;
-  if (!parent) return Number.POSITIVE_INFINITY;
+/** The width that everything beside the label takes up in its parent. */
+function getTakenWidth(el: HTMLElement, parent: HTMLElement): number {
   const style = getComputedStyle(parent);
   const padding = parseFloat(style.paddingLeft || "0") + parseFloat(style.paddingRight || "0");
   const gap = parseFloat(style.columnGap || style.gap || "0");
@@ -199,7 +207,7 @@ function getAvailableWidth(el: HTMLElement): number {
     used += child.getBoundingClientRect().width;
   }
   const totalGaps = Math.max(0, visible.length - 1);
-  return Math.max(0, parent.clientWidth - padding - used - totalGaps * gap);
+  return padding + used + totalGaps * gap;
 }
 
 function PathLabel({ path }: { path: string }) {
@@ -219,7 +227,12 @@ function PathLabel({ path }: { path: string }) {
       ctx.font = getCanvasFont(el);
       const rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
       const separatorPaddingPx = rootFontSize * 0.35;
-      const available = getAvailableWidth(el);
+      const taken = getTakenWidth(el, parent);
+      // The bare name sets the parent's basis, so a narrow header wraps the
+      // counts and actions below it before it cuts the name off.
+      const nameWidth = measureVariant(variants[variants.length - 1]!, ctx, separatorPaddingPx);
+      parent.style.flexBasis = `${Math.ceil(taken + nameWidth)}px`;
+      const available = Math.max(0, parent.clientWidth - taken);
       let chosen = variants.length - 1;
       for (let i = 0; i < variants.length; i++) {
         const width = measureVariant(variants[i]!, ctx, separatorPaddingPx);
@@ -242,7 +255,9 @@ function PathLabel({ path }: { path: string }) {
   return (
     <span
       ref={containerRef}
-      className="app-path-label text-[13px] font-medium text-foreground"
+      // An explicit line height keeps the name on the counts' baseline inside
+      // Pierre's header slot too, which would pass down its own.
+      className="app-path-label text-[13px] font-medium leading-normal text-foreground"
       translate="no"
       title={path}
     >
@@ -265,8 +280,8 @@ function PathLabel({ path }: { path: string }) {
 /**
  * The review loop's primary control, so it keeps its text label and a fixed
  * rightmost position that never shifts as sibling controls appear. It drops the
- * resting border a bordered pill would repeat down the whole file list; colour
- * carries the checked state instead.
+ * resting border a bordered pill would repeat down the whole file list; the
+ * same mark as in the file list carries the checked state instead.
  */
 function ViewedButton({
   filePath,
@@ -284,20 +299,12 @@ function ViewedButton({
       aria-label={viewed ? `Mark ${filePath} unviewed` : `Mark ${filePath} viewed`}
       aria-pressed={viewed}
       onClick={onClick}
-      className={cn(
-        "app-viewed-button ml-0.5 h-7 gap-1.5 px-2 font-sans text-[11.5px] leading-none",
-        viewed
-          ? "bg-info-muted text-info-foreground hover:bg-info-muted/80"
-          : "text-muted-foreground hover:bg-accent hover:text-foreground",
-      )}
+      className="app-viewed-button ml-0.5 h-7 gap-1.5 px-2 font-sans text-[11.5px] leading-none text-muted-foreground hover:bg-accent hover:text-foreground"
     >
-      <ViewedIcon checked={viewed} />
+      <span aria-hidden="true" className="app-viewed-mark">
+        {viewed ? <Check strokeWidth={3} /> : null}
+      </span>
       <span>Viewed</span>
     </Button>
   );
-}
-
-function ViewedIcon({ checked }: { checked: boolean }) {
-  const Icon = checked ? CheckSquare2 : Square;
-  return <Icon aria-hidden="true" className="size-3.5 shrink-0" />;
 }

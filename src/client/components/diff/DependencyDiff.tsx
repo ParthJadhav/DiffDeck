@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import type { FileDiffMetadata } from "@pierre/diffs";
 import { Virtuoso } from "react-virtuoso";
+import { cn } from "../../lib/cn.js";
 import { summarizeDependencyDiff } from "../../lib/dependencyDiff.js";
 import type { DependencyChange } from "../../lib/dependencyDiff.js";
 import { Badge } from "../ui/badge.js";
@@ -18,46 +19,52 @@ export function DependencyDiff({
   const [sourceChoice, setSourceChoice] = useState<boolean | null>(null);
   const changes = useMemo(() => summarizeDependencyDiff(fileDiff), [fileDiff]);
   const showSource = sourceChoice ?? changes.length === 0;
-  if (showSource) {
-    return (
-      <div>
-        <div className="flex justify-end border-b border-border p-2">
-          <Button variant="outline" onClick={() => setSourceChoice(false)} className="h-7 text-xs">
-            Show package summary
-          </Button>
-        </div>
-        {source}
-      </div>
-    );
-  }
   return (
     <>
       {header}
-      <section aria-label={`Dependency changes for ${fileDiff.name}`} className="p-3">
-        <div className="mb-2 flex items-center justify-between gap-2">
+      <section
+        aria-label={showSource ? undefined : `Dependency changes for ${fileDiff.name}`}
+        className={showSource ? undefined : "pb-3"}
+      >
+        <div
+          className={cn(
+            "flex items-center justify-between gap-2 px-3 pt-3",
+            showSource ? "border-b border-border pb-3" : "pb-2",
+          )}
+        >
           <p className="text-xs font-semibold">
             Dependency changes{" "}
-            <span className="font-normal text-muted-foreground">({changes.length})</span>
+            <span className="font-normal text-muted-foreground">
+              ({changes.length.toLocaleString()})
+            </span>
           </p>
-          <Button variant="outline" onClick={() => setSourceChoice(true)} className="h-7 text-xs">
-            Show source diff
+          <Button
+            variant="outline"
+            onClick={() => setSourceChoice(!showSource)}
+            className="h-7 text-xs"
+          >
+            {showSource ? "Show package summary" : "Show source diff"}
           </Button>
         </div>
-        {changes.length === 0 ? (
-          <p className="rounded-md border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
+        {showSource ? (
+          source
+        ) : changes.length === 0 ? (
+          <p className="mx-3 rounded-md border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
             No package version changes could be extracted. Use the source diff for this file.
           </p>
         ) : (
-          <Virtuoso
-            aria-label="Dependency change list"
-            data={changes}
-            computeItemKey={(_index, change) =>
-              JSON.stringify([change.name, change.oldVersion, change.newVersion])
-            }
-            itemContent={(_index, change) => <DependencyChangeRow change={change} />}
-            style={{ height: Math.min(560, Math.max(36, changes.length * 36)) }}
-            className="overflow-hidden rounded-md border border-border"
-          />
+          <div className="px-3">
+            <Virtuoso
+              aria-label="Dependency change list"
+              data={changes}
+              computeItemKey={(_index, change) =>
+                JSON.stringify([change.name, change.oldVersion, change.newVersion])
+              }
+              itemContent={(_index, change) => <DependencyChangeRow change={change} />}
+              style={{ height: Math.min(560, Math.max(36, changes.length * 36)) }}
+              className="overflow-hidden rounded-md border border-border"
+            />
+          </div>
         )}
       </section>
     </>

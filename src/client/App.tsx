@@ -534,6 +534,7 @@ function useDiffDeckSessionModel({
     onViewedFileChange: handleViewedFileChange,
     onVisiblePathChange: handleVisiblePathChange,
     onlyNewFiles: session.files.length === 0 && session.newFiles != null,
+    totalFileCount: orderedFiles.length,
     onSessionReload: reload,
     overflow,
     reviewSurface: reviewSession.state.reviewSurface,

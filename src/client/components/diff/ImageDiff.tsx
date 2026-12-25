@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 import { Columns2, Layers3, PanelLeftClose } from "lucide-react";
-import type { ImageSideName, ImageSidePayload } from "../../../server/protocol.js";
+import type { DiffFileSummary, ImageSideName, ImageSidePayload } from "../../../server/protocol.js";
 import { api, ApiError } from "../../lib/api.js";
-import { cn } from "../../lib/cn.js";
-import { Button } from "../ui/button.js";
 
 type Mode = "side-by-side" | "overlay" | "swipe";
 type ImageSide = ImageSidePayload;
 
-export function ImageDiff({ path }: { path: string }) {
+export function ImageDiff({
+  gitStatus,
+  path,
+}: {
+  gitStatus: DiffFileSummary["gitStatus"];
+  path: string;
+}) {
   const [mode, setMode] = useState<Mode>("side-by-side");
   const [swipe, setSwipe] = useState(50);
   const [sides, setSides] = useState<{ old: ImageSide | null; new: ImageSide | null } | null>(null);
@@ -57,11 +61,16 @@ export function ImageDiff({ path }: { path: string }) {
       </div>
     );
 
+  // A deleted or new image has one side by definition. A modified file with one
+  // unreadable side still shows both, so the gap is explained.
+  const oneSided =
+    !both && (gitStatus === "deleted" || gitStatus === "added" || gitStatus === "untracked");
+
   return (
     <section aria-label={`Image diff for ${path}`} className="space-y-3 p-3">
       {both ? (
         <div
-          className="app-image-mode-switch inline-flex items-center gap-0.5 rounded-md border border-border/70 bg-muted/45 p-0.5"
+          className="app-image-mode-switch app-segmented inline-flex rounded-md p-0.5 text-[11px] font-medium"
           role="group"
           aria-label="Image comparison mode"
         >
@@ -91,7 +100,13 @@ export function ImageDiff({ path }: { path: string }) {
           </ModeButton>
         </div>
       ) : null}
-      {activeMode === "side-by-side" ? (
+      {oneSided ? (
+        sides.old != null ? (
+          <ImagePanel caption="Deleted" label="Before" side={sides.old} url={oldUrl} />
+        ) : (
+          <ImagePanel caption="Added" label="After" side={sides.new} url={newUrl} />
+        )
+      ) : activeMode === "side-by-side" ? (
         <div className="grid gap-3 sm:grid-cols-2">
           <ImagePanel label="Before" side={sides.old} url={oldUrl} />
           <ImagePanel label="After" side={sides.new} url={newUrl} />
@@ -152,33 +167,28 @@ function ModeButton({
   onClick: () => void;
 }) {
   return (
-    <Button
+    <button
       type="button"
-      variant="ghost"
-      size="xs"
       aria-label={label}
       aria-pressed={active}
       title={label}
       onClick={onClick}
-      className={cn(
-        "h-7 gap-1.5 rounded-[0.3rem] px-2 text-[11px] font-medium shadow-none [&_svg]:size-3.5",
-        active
-          ? "bg-card text-foreground shadow-sm hover:bg-card"
-          : "text-muted-foreground hover:text-foreground",
-      )}
+      className="app-segmented-item flex h-6 items-center gap-1.5 rounded px-2 [&_svg]:size-3.5"
     >
       {icon}
       {children}
-    </Button>
+    </button>
   );
 }
 
 function ImagePanel({
   label,
+  caption = label,
   side,
   url,
 }: {
   label: string;
+  caption?: string;
   side: ImageSide | null;
   url: string | null;
 }) {
@@ -186,11 +196,9 @@ function ImagePanel({
   return (
     <figure className="overflow-hidden rounded-lg border border-border bg-muted/30">
       <figcaption className="flex items-center justify-between border-b border-border px-2 py-1.5 text-xs font-medium">
-        {label}
+        {caption}
         <span className="font-mono text-[10px] text-muted-foreground">
-          {side == null
-            ? "missing"
-            : `${dimensions} · ${formatBytes(side.bytes)} · ${side.mimeType}`}
+          {side == null ? "missing" : `${dimensions} · ${formatBytes(side.bytes)}`}
         </span>
       </figcaption>
       <div className="grid min-h-40 place-items-center p-2">
