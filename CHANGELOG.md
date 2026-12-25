@@ -24,14 +24,14 @@ All notable changes to DiffDeck. Versions follow [Semantic Versioning](https://s
 
 ### Changed
 
+- **Reviews skip unused syntax grammars.** A page previously loaded nine common languages even
+  when the diff used none of them. A language that first appears after a refresh loads then.
 - **Page reloads skip files the browser already has.** Scripts and styles have a content hash in
   their name, so browsers now keep them instead of checking each one on every reload. The page itself
   is still checked, and a script or style that no longer exists returns 404 instead of the page.
 - **Installing downloads far less.** The package now installs only Express and `open` as dependencies;
   everything else was already built in. Licences of the bundled packages ship in
   `dist/client/licenses.md`.
-- **Reviews skip unused syntax grammars.** A page previously loaded nine common languages even
-  when the diff used none of them. A language that first appears after a refresh loads then.
 
 ## [0.10.0] — 2026-12-22
 
