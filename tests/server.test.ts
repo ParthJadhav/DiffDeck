@@ -835,6 +835,87 @@ describe("server capabilities", () => {
     expect(Buffer.from(newPayload.data, "base64")).toEqual(after);
   });
 
+  for (const diffArgs of [[], ["HEAD"], ["--cached"], ["--cached", "-R"]]) {
+    test(`serves the images on each side of every binary change in "git diff ${diffArgs.join(" ")}"`, async () => {
+      const image = (label: string) =>
+        Buffer.concat([Buffer.from([137, 80, 78, 71, 0]), Buffer.from(label.repeat(200))]);
+      const repo = createImageRepo();
+      const write = (path: string, label: string) => writeFileSync(join(repo, path), image(label));
+      const accented = "écran d'accueil/my logo.png";
+      mkdirSync(join(repo, dirname(accented)));
+      for (const path of ["logo.png", "gone.png", "mode.png", "from.png", accented]) {
+        write(path, `${path} before`);
+      }
+      runGit(repo, ["add", "."]);
+      runGit(repo, ["commit", "-qm", "images"]);
+      for (const path of ["logo.png", "mode.png", accented]) write(path, `${path} after`);
+      write("added.png", "added.png after");
+      chmodSync(join(repo, "mode.png"), 0o755);
+      rmSync(join(repo, "gone.png"));
+      rmSync(join(repo, "from.png"));
+      const moved = Buffer.concat([image("from.png before"), Buffer.from("!")]);
+      writeFileSync(join(repo, "to.png"), moved);
+      runGit(repo, [
+        "add",
+        ...(diffArgs.includes("--cached") ? ["-A"] : ["-N", "added.png", "to.png"]),
+      ]);
+
+      const source = gitSource(repo, diffArgs);
+      const server = await startServer(source, 0, "127.0.0.1");
+      servers.push(server);
+      const side = async (path: string, name: string) => {
+        const query = new URLSearchParams({ path, side: name });
+        const response = await fetch(`${server.url}api/image?${query}`);
+        if (!response.ok) return null;
+        return Buffer.from(((await response.json()) as { data: string }).data, "base64");
+      };
+
+      const reversed = diffArgs.includes("-R");
+      const expected: Array<[string, string, Buffer | null, Buffer | null]> = [
+        ["added.png", reversed ? "deleted" : "added", null, image("added.png after")],
+        ["gone.png", reversed ? "added" : "deleted", image("gone.png before"), null],
+        [reversed ? "from.png" : "to.png", "renamed", image("from.png before"), moved],
+        ...["logo.png", "mode.png", accented].map((path): [string, string, Buffer, Buffer] => [
+          path,
+          "modified",
+          image(`${path} before`),
+          image(`${path} after`),
+        ]),
+      ];
+      expect(source.current().files).toHaveLength(expected.length);
+      for (const [path, gitStatus, before, after] of expected) {
+        expect(source.current().files.find((file) => file.path === path)).toMatchObject({
+          gitStatus,
+          isBinary: true,
+        });
+        if (before) expect(await side(path, reversed ? "new" : "old")).toEqual(before);
+        if (after) expect(await side(path, reversed ? "old" : "new")).toEqual(after);
+      }
+    });
+  }
+
+  test("stages, unstages and reverts a whole binary file", async () => {
+    const repo = createImageRepo();
+    const read = () => readFileSync(join(repo, "logo.png"));
+    const after = read();
+    const act = async (action: string, diffArgs: string[]) => {
+      const source = gitSource(repo, diffArgs);
+      const server = await startServer(source, 0, "127.0.0.1", { write: true });
+      servers.push(server);
+      expect((await postWrite(server, source, { action, path: "logo.png" })).status).toBe(200);
+      return runGit(repo, ["status", "--porcelain"]);
+    };
+
+    expect(await act("stage", [])).toBe("M  logo.png\n");
+    expect(await act("unstage", ["--cached"])).toBe(" M logo.png\n");
+    expect(read()).toEqual(after);
+    expect(await act("revert", [])).toBe("");
+    writeFileSync(join(repo, "logo.png"), after);
+    runGit(repo, ["add", "."]);
+    expect(await act("revert", ["--cached"])).toBe("");
+    expect(read()).not.toEqual(after);
+  });
+
   test("reports unavailable structural and editor executables", async () => {
     const repo = createWritableRepo();
     const server = await startServer(gitSource(repo), 0, "127.0.0.1", {
@@ -1033,6 +1114,18 @@ describe("git diff source", () => {
     expect(next?.snapshotId).not.toBeUndefined();
     expect(source.current()).toBe(next!);
     expect(await source.poll()).toBeNull();
+  });
+
+  test("a poll notices one changed byte in a binary of the same size", async () => {
+    const repo = createImageRepo();
+    const source = gitSource(repo);
+    const contents = readFileSync(join(repo, "logo.png"));
+    for (const byte of [5, 6]) {
+      contents[6] = byte;
+      writeFileSync(join(repo, "logo.png"), contents);
+      expect((await source.poll())?.files).toMatchObject([{ path: "logo.png", isBinary: true }]);
+      expect(await source.poll()).toBeNull();
+    }
   });
 
   test("hunk writes count hunks on the diff shown in the active whitespace mode", async () => {

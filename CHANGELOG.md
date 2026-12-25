@@ -15,6 +15,9 @@ All notable changes to DiffDeck. Versions follow [Semantic Versioning](https://s
   package instead of `version`, `resolved` or `integrity`, and staged or commit-range `package.json`
   reviews no longer list scripts or the project's own version. When the package or section cannot be
   determined, the source diff opens instead.
+- **Large changed binaries no longer slow every read.** DiffDeck asked Git to encode their full
+  contents, which it never used. A review containing a binary asks once to mark that file viewed and
+  to confirm its summary again after upgrading; text files keep their state.
 
 ## [0.10.0] — 2026-12-22
 
