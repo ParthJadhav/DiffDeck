@@ -27,9 +27,10 @@ All notable changes to DiffDeck. Versions follow [Semantic Versioning](https://s
 - **Page reloads skip files the browser already has.** Scripts and styles have a content hash in
   their name, so browsers now keep them instead of checking each one on every reload. The page itself
   is still checked, and a script or style that no longer exists returns 404 instead of the page.
-- **Installing downloads far less.** The package now installs only Express and `open` as dependencies;
-  everything else was already built in. Licences of the bundled packages ship in
-  `dist/client/licenses.md`.
+- **Smaller transfers over SSH.** Browsers that support compression receive compressed scripts,
+  styles and diff data. Watch events still arrive immediately.
+- **Installing downloads far less.** The package installs just the server dependencies.
+  Licences of the bundled packages ship in `dist/client/licenses.md`.
 
 ## [0.10.0] — 2026-12-22
 
