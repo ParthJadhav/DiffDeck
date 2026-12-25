@@ -15,6 +15,9 @@ All notable changes to DiffDeck. Versions follow [Semantic Versioning](https://s
   package instead of `version`, `resolved` or `integrity`, and staged or commit-range `package.json`
   reviews no longer list scripts or the project's own version. When the package or section cannot be
   determined, the source diff opens instead.
+- **Refreshing keeps files that did not change on screen.** A refresh, watch update, whitespace
+  change, stage or revert used to reload every visible file. Now only files whose diff changed load
+  again.
 
 ### Changed
 
