@@ -125,6 +125,35 @@ test("the package toggle stays put under the file header and keeps focus", async
   expect(after.right).toBeCloseTo(before.right, 0);
 });
 
+test("the package count uses the same thousands separator as the line counts", async ({ page }) => {
+  const manifest = (version: string) =>
+    `${JSON.stringify(
+      {
+        name: "app",
+        dependencies: Object.fromEntries(
+          Array.from({ length: 1_200 }, (_, index) => [`package-${index}`, version]),
+        ),
+      },
+      null,
+      2,
+    )}\n`;
+  const fixture = createRepo(
+    { "package.json": manifest("1.0.0") },
+    { "package.json": manifest("2.0.0") },
+  );
+  const server = await launchDiffdeck(fixture.repo);
+  try {
+    await page.goto(`${server.baseURL}/?file=package.json`);
+    const file = page.locator('[data-file-path="package.json"]');
+    await expect(file.locator(".app-file-header")).toContainText("+1,200−1,200");
+    await expect(file.getByText("Dependency changes (1,200)")).toBeVisible();
+  } finally {
+    await page.goto("about:blank");
+    await server.stop();
+    fixture.cleanup();
+  }
+});
+
 /** Where a control sits below and inside the header, whatever the scroll position. */
 async function offsetFrom(header: Locator, control: Locator) {
   const outer = (await header.boundingBox())!;

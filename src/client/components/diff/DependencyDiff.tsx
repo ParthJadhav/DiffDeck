@@ -34,7 +34,9 @@ export function DependencyDiff({
         >
           <p className="text-xs font-semibold">
             Dependency changes{" "}
-            <span className="font-normal text-muted-foreground">({changes.length})</span>
+            <span className="font-normal text-muted-foreground">
+              ({changes.length.toLocaleString()})
+            </span>
           </p>
           <Button
             variant="outline"
