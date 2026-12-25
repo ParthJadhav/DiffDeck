@@ -24,7 +24,8 @@ export function commitRange(diffArgs: readonly string[]): { from: string; to: st
  */
 export function listCommits(repoRoot: string, diffArgs: readonly string[]): DiffCommit[] {
   const range = commitRange(diffArgs);
-  if (range == null) return [];
+  // A working-tree review against HEAD has files to show but no commits in HEAD..HEAD.
+  if (range == null || range.from === range.to) return [];
   const git = (args: string[]) =>
     spawnSync("git", ["-C", repoRoot, ...args], { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
   for (const revision of [range.from, range.to]) {
