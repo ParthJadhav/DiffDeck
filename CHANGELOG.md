@@ -4,12 +4,6 @@ All notable changes to DiffDeck. Versions follow [Semantic Versioning](https://s
 
 ## [Unreleased]
 
-### Changed
-
-- **Installing downloads far less.** The package now installs only Express and `open` as dependencies;
-  everything else was already built in. Licences of the bundled packages ship in
-  `dist/client/licenses.md`.
-
 ### Fixed
 
 - **Resolved and stale notes are marked in the Markdown handoff.** They used to read as active
@@ -21,6 +15,18 @@ All notable changes to DiffDeck. Versions follow [Semantic Versioning](https://s
   package instead of `version`, `resolved` or `integrity`, and staged or commit-range `package.json`
   reviews no longer list scripts or the project's own version. When the package or section cannot be
   determined, the source diff opens instead.
+- **Refreshing keeps files that did not change on screen.** A refresh, watch update, whitespace
+  change, stage or revert used to reload every visible file. Now only files whose diff changed load
+  again.
+
+### Changed
+
+- **Page reloads skip files the browser already has.** Scripts and styles have a content hash in
+  their name, so browsers now keep them instead of checking each one on every reload. The page itself
+  is still checked, and a script or style that no longer exists returns 404 instead of the page.
+- **Installing downloads far less.** The package now installs only Express and `open` as dependencies;
+  everything else was already built in. Licences of the bundled packages ship in
+  `dist/client/licenses.md`.
 
 ## [0.10.0] — 2026-12-22
 
