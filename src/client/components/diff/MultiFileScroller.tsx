@@ -9,6 +9,8 @@ import { Card } from "../ui/card.js";
 
 const VIRTUOSO_OVERSCAN_PX = 1200;
 const VIRTUOSO_INCREASE_VIEWPORT_PX = 600;
+// Estimate an expanded one-hunk card before Virtuoso measures the actual rows.
+const VIRTUOSO_DEFAULT_ITEM_HEIGHT_PX = 250;
 const VIRTUOSO_MIN_ITEM_HEIGHT_PX = 40;
 const computeItemKey = (_index: number, file: DiffFileSummary) => file.path;
 const measureFileItem = (element: HTMLElement) =>
@@ -164,7 +166,7 @@ export function MultiFileScroller(props: {
       data={files}
       itemContent={itemContent}
       computeItemKey={computeItemKey}
-      defaultItemHeight={VIRTUOSO_MIN_ITEM_HEIGHT_PX}
+      defaultItemHeight={VIRTUOSO_DEFAULT_ITEM_HEIGHT_PX}
       rangeChanged={handleRangeChanged}
       itemSize={measureFileItem}
       overscan={VIRTUOSO_OVERSCAN_PX}
