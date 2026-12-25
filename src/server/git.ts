@@ -15,6 +15,7 @@ import {
   withoutDiffFilter,
 } from "./pathspecs.js";
 import { DiffdeckError } from "./errors.js";
+import { readIndexBatch } from "./indexBatch.js";
 import { describeNewFiles } from "./newFiles.js";
 import { processFile, processPatch } from "./patchParser.js";
 import type { DiffBuildOptions, DiffSession } from "./types.js";
@@ -668,37 +669,6 @@ function readWorktreeFile(
 // Limit both the number of requests and the temporary copy of their contents.
 const INDEX_BATCH_SIZE = 256;
 
-function readIndexBatch(repoRoot: string, paths: string[]): Map<string, string> {
-  const contents = new Map<string, string>();
-  // --batch reads one revision per line. Leave unusual paths to git show.
-  const requests = paths.filter((path) => !/[\r\n]/.test(path));
-  if (requests.length < 2) return contents;
-  const result = spawnSync("git", ["-C", repoRoot, "cat-file", "--batch"], {
-    input: requests.map((path) => `:${path}\n`).join(""),
-    maxBuffer: 16 * 1024 * 1024,
-  });
-  if (result.error || result.status !== 0) return contents;
-
-  // Git reports byte lengths. Decode only the blob itself, after checking
-  // its trailing separator, so multibyte text cannot shift the next read.
-  const output = result.stdout;
-  let offset = 0;
-  for (const path of requests) {
-    const newline = output.indexOf(10, offset);
-    if (newline < 0) break;
-    const header = output.toString("utf8", offset, newline);
-    offset = newline + 1;
-    if (header === `:${path} missing`) continue;
-    const match = /^[0-9a-f]+ blob (\d+)$/.exec(header);
-    if (!match) break;
-    const end = offset + Number(match[1]);
-    if (output[end] !== 10) break;
-    contents.set(path, output.toString("utf8", offset, end));
-    offset = end + 1;
-  }
-  return contents;
-}
-
 function createFileContents(name: string, contents: string): FileContents {
   return {
     name,
@@ -1031,13 +1001,16 @@ export function buildDiffSessionFromRawDiff(
       );
       applyGitHeaderPaths(partialFileDiff, gitHeaderPaths);
       if (canHydrateFromWorktree && index % INDEX_BATCH_SIZE === 0) {
-        const paths = parsedPatch.files
+        const entries = parsedPatch.files
           .slice(index, index + INDEX_BATCH_SIZE)
           .flatMap((file, i) => {
             const path = normalizedDiff.filePaths[index + i]?.oldPath;
-            return path == null || file.type === "new" || binaryFiles[index + i] ? [] : [path];
+            const objectId = file.prevObjectId;
+            if (path == null || objectId == null || file.type === "new" || binaryFiles[index + i])
+              return [];
+            return [{ path, objectId }];
           });
-        indexContents = readIndexBatch(repoRoot, paths);
+        indexContents = readIndexBatch(repoRoot, entries);
       }
       const binary = binaryFiles[index];
       const fileDiff =

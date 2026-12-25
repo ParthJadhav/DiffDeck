@@ -23,6 +23,7 @@ import {
 } from "../src/server/git.js";
 import { headDiffArgs, rootDiffArgs } from "../src/server/pathspecs.js";
 import { readImageSide } from "../src/server/repositoryActions.js";
+import { readIndexBatch } from "../src/server/indexBatch.js";
 
 const tempRepos: string[] = [];
 
@@ -795,6 +796,17 @@ describe("buildDiffSession", () => {
     for (const path of paths) writeFileSync(join(repo, path), contents(path, "new"));
     const raw = getRawDiff(repo, []);
     runGit(repo, ["rm", "--cached", "-f", "b missing.txt"]);
+    // Check the fast path directly. A broken batch reader would otherwise
+    // pass the session assertions below by falling back to git show.
+    const requests = processPatch(raw)
+      .files.slice(-2)
+      .map((file) => ({
+        path: file.name,
+        objectId: file.prevObjectId!,
+      }));
+    const batch = readIndexBatch(repo, requests);
+    expect(batch.size).toBe(2);
+    for (const { path } of requests) expect(batch.get(path)).toBe(contents(path, "old"));
     const session = buildDiffSessionFromRawDiff(repo, repo, [], raw);
     expect(session.files).toHaveLength(paths.length);
     for (const path of paths) {
