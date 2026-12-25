@@ -330,7 +330,8 @@ export function readImageSide(
     const diffArgs = session.headPaths.has(path)
       ? headDiffArgs(session.diffArgs)
       : session.diffArgs;
-    diff = getFileDiff(session.repoRoot, diffArgs, path, whitespaceMode);
+    // A shortened id could match another object once the new side is not stored.
+    diff = getFileDiff(session.repoRoot, ["--full-index", ...diffArgs], path, whitespaceMode);
   } catch {
     return null;
   }
@@ -348,8 +349,8 @@ export function readImageSide(
   }
   if (side === "old") return null;
 
-  // New-side content may exist only in the worktree: binary patches carry a
-  // computed object id that is not necessarily in the object database.
+  // New-side content may exist only in the worktree: Git prints a computed
+  // object id that is not necessarily in the object database.
   const target = resolveAuthorizedPath(session.repoRoot, path);
   return target != null && existsSync(target) ? readFileSync(target) : null;
 }
