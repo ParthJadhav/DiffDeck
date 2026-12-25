@@ -1,21 +1,11 @@
-import { expect, test } from "./test.js";
+import { expect, openDefaultReview, test } from "./test.js";
 
 const fileParam = (page: import("@playwright/test").Page) =>
   new URL(page.url()).searchParams.get("file");
 
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => {
-    if (sessionStorage.getItem("diffdeck-e2e-initialized") === "true") return;
-    localStorage.clear();
-    sessionStorage.setItem("diffdeck-e2e-initialized", "true");
-  });
-  await page.goto("/");
-  await expect(page.getByRole("main")).toBeVisible();
-  await expect(page.locator('[data-file-path][aria-current="location"]')).toBeVisible();
-});
-
 test("the header states the diff, its size, and review progress", async ({ diagnostics, page }) => {
   void diagnostics;
+  await openDefaultReview(page);
   const sidebar = page.getByRole("complementary", { name: "Changed files and review controls" });
   await expect(sidebar.getByText("git diff", { exact: true })).toBeVisible();
   const progress = sidebar.getByRole("progressbar", { name: /^0 of \d+ files viewed$/ });
@@ -31,6 +21,7 @@ test("files are marked viewed from the list and the whole review agrees", async 
   page,
 }) => {
   void diagnostics;
+  await openDefaultReview(page);
   const sidebar = page.getByRole("complementary", { name: "Changed files and review controls" });
   await sidebar.getByRole("button", { name: "Mark assets/logo.png viewed" }).click();
   await expect(
@@ -54,6 +45,7 @@ test("slash focuses file search; Enter opens the first match; Escape clears", as
   page,
 }) => {
   void diagnostics;
+  await openDefaultReview(page);
   await page.keyboard.press("/");
   const search = page.getByRole("searchbox", { name: "Search files" });
   await expect(search).toBeFocused();
@@ -84,6 +76,7 @@ test("slash from the Notes tab hands the very next keystroke to search", async (
   page,
 }) => {
   void diagnostics;
+  await openDefaultReview(page);
   await page.getByRole("tab", { name: /^Notes/ }).click();
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   // No delay: keys arrive back to back, before any animation frame.
@@ -102,6 +95,7 @@ test("arrow keys walk the list and fold folders; the selection stays revealed", 
   page,
 }) => {
   void diagnostics;
+  await openDefaultReview(page);
   const current = page.getByRole("button", { name: /^assets\/blob\.bin,/ });
   await expect(current).toHaveAttribute("aria-current", "true");
   await current.focus();
@@ -237,6 +231,7 @@ test("active review filters are stated in the list and clear in one click", asyn
   page,
 }) => {
   void diagnostics;
+  await openDefaultReview(page);
   await page.getByRole("button", { name: /^Filter review, showing/ }).click();
   await page.getByRole("textbox", { name: "Filter changed files by path" }).fill("src/");
   await page.getByRole("button", { name: "Close review filters" }).click();

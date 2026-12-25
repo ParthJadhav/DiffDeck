@@ -39,8 +39,13 @@ jobs:
         with:
           node-version: 24
 
-      - name: Install Google Chrome
-        run: bunx playwright install --with-deps chrome
+      - name: Prepare Google Chrome and Playwright video capture
+        run: |
+          if google-chrome --version; then
+            bunx playwright install ffmpeg
+          else
+            bunx playwright install --with-deps chrome
+          fi
 
       # `check` is the full release gate: typecheck, lint, format, unit
       # tests, fixtures, build, packaging, and the complete Chrome Playwright and tester-army e2e

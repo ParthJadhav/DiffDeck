@@ -15,6 +15,8 @@ Bun for development. The pinned, compatible dependencies are `e2e@0.16.0`, `@e2e
 bun install --frozen-lockfile
 # Required only where Google Chrome is not already installed:
 npx playwright install --with-deps chrome
+# If Chrome is already installed, fetch just the video recorder:
+npx playwright install ffmpeg
 
 bun run check                  # full release gate, including both browser suites
 bun run test:army              # build, then run tester-army
@@ -40,8 +42,12 @@ same fixed port.
 The published web engine does not accept `channel` or `executablePath`. The supported
 `BrowserProvider` in `e2e-army/chrome-provider.ts` launches Playwright with `channel: "chrome"` and
 leases its local CDP endpoint to the engine. Missing Chrome fails launch; there is no Chromium
-fallback. `DIFFDECK_E2E_HEADED=1` controls this provider's visible browser. CI installs Chrome and
-uses Node 24 before running `check`.
+fallback. `DIFFDECK_E2E_HEADED=1` controls this provider's visible browser. CI uses Node 24,
+reuses the runner's Google Chrome when available, and installs Playwright's FFmpeg for failure videos.
+
+The two fixture checks share one repository per profile. `verify:built-fixtures` checks the raw Git state
+before running the built adapter on that same repository. Use `bun run verify:fixtures` to
+check just the fixtures without a build.
 
 ## Flow coverage
 
@@ -50,17 +56,17 @@ uses Node 24 before running `check`.
 | CLI flags, pathspecs, invalid input, help/version, actual installed package bin, clean shutdown | `tests/cli.test.ts`, fixture verification, `scripts/package-smoke.mjs` |
 | Review shell, current selection, next/previous file/hunk, deep links, keyboard ownership, command palette | `e2e/core.e2e.ts`, `flows.e2e.ts`, `keyboard.e2e.ts`, `sidebar.e2e.ts`; army review suite |
 | Tree folding, flat list, path search, unusual paths, file order, virtualization at 23,000 files | `e2e/sidebar.e2e.ts`, `chromium.e2e.ts`, `flows.e2e.ts`; army review suite |
-| Path/extensions/status/dependency/conflict filters, zero results, clear filters, hide viewed | `e2e/flows.e2e.ts`, `sidebar.e2e.ts`; army review suite |
+| Path/extensions/status/dependency/conflict filters, zero results, clear filters, hide viewed | `e2e/flows.e2e.ts`, `sidebar.e2e.ts`, `chromium.e2e.ts` |
 | Line and file notes, edit/delete/clear, draft focus, chord submission, reload persistence, stale/resolved reconciliation | `e2e/keyboard.e2e.ts`, `flows.e2e.ts`, `mutations.e2e.ts`; army review suite |
 | Exact Markdown/JSON preview, JSON download, Unicode/quotes/newlines, copy, clipboard failure, terminal handoff | `e2e/chromium.e2e.ts`, `flows.e2e.ts`, `mutations.e2e.ts`; army review suite; packet unit tests |
-| Viewed progress, skip viewed, reset cancellation/confirmation, collapse, focus mode persistence | `e2e/flows.e2e.ts`, `sidebar.e2e.ts`; army review suite |
-| Theme/layout/line numbers, whitespace modes, settings persistence | `e2e/flows.e2e.ts`, `chromium.e2e.ts`; army review suite; Git whitespace unit tests |
+| Viewed progress, skip viewed, reset cancellation/confirmation, collapse, focus mode persistence | `e2e/flows.e2e.ts`, `sidebar.e2e.ts`, `chromium.e2e.ts` |
+| Theme/layout/line numbers, whitespace modes, settings persistence | `e2e/flows.e2e.ts`, `chromium.e2e.ts`; Git whitespace unit tests |
 | Phone drawer, responsive resize/overflow, accessible linear patch and shared notes, automated accessibility, visual snapshots | `e2e/chromium.e2e.ts`, `core.e2e.ts`, `visual.e2e.ts`; army review suite |
 | Image side-by-side/overlay/swipe, binary placeholder, dependency summary/source, large and heavy diffs | `e2e/flows.e2e.ts`, `visual.e2e.ts` |
 | Working-tree/cached/commit range, rename, conflict, raw untracked vs intent-to-add | `e2e/mutations.e2e.ts`; army repository suite; Git/fixture unit tests |
 | Notice naming new files left out of a working-tree review, in the terminal, sidebar, and empty state | `e2e/mutations.e2e.ts`; `tests/git.test.ts`, `newFiles.test.ts`, `server.test.ts` |
 | Stage/unstage/revert whole files and individual hunks, real index/worktree state, cancel, read-only, stale authorization, cached rename revert | `e2e/mutations.e2e.ts`; army repository suite; server regressions |
-| Manual/automatic watch refresh, note reconciliation, missing editor, session retry, preference/refresh failure without losing review | `e2e/mutations.e2e.ts`, `chromium.e2e.ts`; both army suites |
+| Manual/automatic watch refresh, note reconciliation, missing editor, session retry, preference/refresh failure without losing review | `e2e/mutations.e2e.ts`, `chromium.e2e.ts` |
 | Capability token enforcement, unauthorized paths, symlink escapes, structural/editor adapter success/failure/timeouts, body limits | `tests/server.test.ts`, fixture verification |
 
 Untracked files follow `git diff`: they appear after `git add -N`, rather than silently changing the

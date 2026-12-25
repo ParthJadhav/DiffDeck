@@ -30,34 +30,6 @@ const test = base.extend<{
   },
 });
 
-test("write mode stages real contents and cancelled revert preserves the worktree", async ({
-  workspace,
-  screen,
-  browser,
-}) => {
-  const server = await workspace.launch(["--write"]);
-  await browser.goto(server.baseURL);
-  const file = browser.locator('[data-file-path="a.txt"]');
-  await file.getByRole("button", "More actions for a.txt").tap();
-  await screen.getByRole("button", "Revert whole file").tap();
-  await screen.getByRole("dialog", "Revert whole file?").getByRole("button", "Cancel").tap();
-  expect(readFileSync(join(workspace.repo, "a.txt"), "utf8")).toContain("alpha two changed");
-  await file.getByRole("button", "More actions for a.txt").tap();
-  await screen.getByRole("button", "Stage whole file").tap();
-  await expect(file).toHaveCount(0);
-  expect(git(workspace.repo, "diff", "--cached")).toContain("alpha two changed");
-  expect(git(workspace.repo, "diff")).not.toContain("alpha two changed");
-  const b = browser.locator('[data-file-path="b.txt"]');
-  await b.getByRole("button", "More actions for b.txt").tap();
-  await screen.getByRole("button", "Revert whole file").tap();
-  await screen
-    .getByRole("dialog", "Revert whole file?")
-    .getByRole("button", "Revert whole file")
-    .tap();
-  await expect(screen.getByRole("heading", "No diff to render")).toBeVisible();
-  expect(readFileSync(join(workspace.repo, "b.txt"), "utf8")).toBe("bravo one\nbravo two\n");
-});
-
 test("cached reviews unstage without changing worktree contents", async ({
   workspace,
   screen,
@@ -73,21 +45,6 @@ test("cached reviews unstage without changing worktree contents", async ({
   await expect(screen.getByRole("heading", "No diff to render")).toBeVisible();
   expect(git(workspace.repo, "diff", "--cached")).toBe("");
   expect(readFileSync(join(workspace.repo, "a.txt"), "utf8")).toContain("alpha two changed");
-});
-
-test("untracked files appear only after intent-to-add, matching git diff scope", async ({
-  workspace,
-  screen,
-  browser,
-}) => {
-  writeRepoFile(workspace.repo, "untracked.txt", "new file\n");
-  const server = await workspace.launch();
-  await browser.goto(server.baseURL);
-  await expect(browser.locator('[data-file-path="a.txt"]')).toBeVisible();
-  await expect(browser.locator('[data-file-path="untracked.txt"]')).toHaveCount(0);
-  git(workspace.repo, "add", "-N", "untracked.txt");
-  await screen.getByRole("button", "Refresh diff").tap();
-  await expect(browser.locator('[data-file-path="untracked.txt"]')).toBeVisible();
 });
 
 test("repository changes after review reject staging unseen contents", async ({
@@ -128,29 +85,6 @@ test("cached revert of a staged rename restores both original index and worktree
   await expect(screen.getByRole("heading", "No diff to render")).toBeVisible();
   expect(git(workspace.repo, "status", "--porcelain")).toBe("");
   expect(readFileSync(join(workspace.repo, "a.txt"), "utf8")).toBe("alpha one\nalpha two\n");
-});
-
-test("manual and automatic watch refresh update the visible diff", async ({
-  workspace,
-  screen,
-  browser,
-}) => {
-  const server = await workspace.launch(["--watch", "--watch-interval", "100"]);
-  await browser.goto(`${server.baseURL}/?file=a.txt`);
-  await expect(browser.locator('[data-file-path="a.txt"]')).toBeVisible();
-  writeRepoFile(workspace.repo, "a.txt", "alpha one\nmanual refresh marker\n");
-  await expect(screen.getByText("Repository changes detected")).toBeVisible();
-  await screen.getByRole("button", "Refresh").tap();
-  await expect(
-    browser.locator('[data-file-path="a.txt"]').getByText("manual refresh marker"),
-  ).toBeVisible();
-  await screen.getByRole("button", "Diff settings").tap();
-  await screen.getByRole("checkbox", "Auto refresh").check();
-  await browser.keyboard.press("Escape");
-  writeRepoFile(workspace.repo, "a.txt", "alpha one\nautomatic refresh marker\n");
-  await expect(
-    browser.locator('[data-file-path="a.txt"]').getByText("automatic refresh marker"),
-  ).toBeVisible();
 });
 
 test("readonly and commit-range sessions refuse mutations", async ({

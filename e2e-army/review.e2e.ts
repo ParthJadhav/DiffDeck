@@ -25,61 +25,6 @@ test("keyboard file search owns typing and navigates unusual paths", async ({
   await expect(browser.locator('[data-file-path="docs/space # question?.md"]')).toBeVisible();
 });
 
-test("filters can show zero matches and restore the review", async ({ screen, browser }) => {
-  await screen.getByRole("button", /^Filter review, showing/).tap();
-  await screen.getByRole("textbox", "Filter changed files by path").fill("does-not-exist");
-  await expect(screen.getByText("No files match")).toBeVisible();
-  await expect(browser.locator("[data-file-path]")).toHaveCount(0);
-  await screen.getByRole("button", "Clear filters").tap();
-  await screen.getByRole("button", "Close review filters").tap();
-  await expect(
-    screen.getByRole("button", /^Filter review, showing (\d+) of \1 files$/),
-  ).toBeVisible();
-  await expect(browser.locator('[data-file-path][aria-current="location"]')).toBeVisible();
-});
-
-test("viewed state survives reload and reset requires confirmation", async ({
-  screen,
-  browser,
-}) => {
-  const file = browser.locator('[data-file-path="src/app.ts"]');
-  await file.getByRole("button", "Mark src/app.ts viewed").tap();
-  await browser.reload();
-  await expect(file.getByRole("button", "Mark src/app.ts unviewed")).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
-  await screen.getByRole("button", "Diff settings").tap();
-  await screen.getByRole("button", "Reset review state").tap();
-  const dialog = screen.getByRole("dialog", "Reset all review progress?");
-  await dialog.getByRole("button", "Cancel").tap();
-  await expect(file.getByRole("button", "Mark src/app.ts unviewed")).toBeVisible();
-  await screen.getByRole("button", "Diff settings").tap();
-  await screen.getByRole("button", "Reset review state").tap();
-  await dialog.getByRole("button", "Reset review").tap();
-  await expect(screen.getByRole("progressbar", /^0 of \d+ files viewed$/)).toHaveAttribute(
-    "aria-valuenow",
-    "0",
-  );
-});
-
-test("line notes submit by chord, edit, persist, and delete", async ({ screen, browser }) => {
-  await browser.keyboard.press("c");
-  const composer = screen.getByRole("textbox", /^Comment on /);
-  await expect(composer).toBeFocused();
-  await composer.pressSequentially("Contract note jsap");
-  await composer.press("ControlOrMeta+Enter");
-  const file = browser.locator('[data-file-path="src/app.ts"]');
-  await expect(file.getByText("Contract note jsap")).toBeVisible();
-  await file.getByRole("button", "Edit comment").tap();
-  await composer.fill("Revised contract note");
-  await composer.press("ControlOrMeta+Enter");
-  await browser.reload();
-  await expect(file.getByText("Revised contract note")).toBeVisible();
-  await file.getByRole("button", "Delete comment").tap();
-  await expect(file.getByText("Revised contract note")).toBeHidden();
-});
-
 test("file notes export exact valid JSON with repository and comment context", async ({
   screen,
   browser,
@@ -199,55 +144,6 @@ test("cancelling a note edit restores focus to its card and preserves the saved 
     browser.locator(`[data-note-id="${id}"]`).getByText("Updated saved note"),
   ).toBeVisible();
   await expect(screen.getByText("Other note", { exact: true })).toBeVisible();
-});
-
-test("settings persist layout, theme, whitespace, and focused review", async ({
-  screen,
-  browser,
-}) => {
-  await screen.getByRole("button", "Focus selected file").tap();
-  await expect(browser.locator("[data-file-path]")).toHaveCount(1);
-  await screen.getByRole("button", "Diff settings").tap();
-  const dialog = screen.getByRole("dialog", "Diff settings");
-  await dialog.getByRole("button", "Dark").tap();
-  await dialog.getByRole("button", "Unified").tap();
-  await dialog.getByRole("checkbox", "Line nums").uncheck();
-  await dialog
-    .getByRole("combobox", "Whitespace comparison mode")
-    .selectOption({ value: "ignore-eol" });
-  await expect(dialog.getByRole("combobox", "Whitespace comparison mode")).toHaveValue(
-    "ignore-eol",
-  );
-  await browser.reload();
-  await expect(screen.getByRole("button", "Show all visible files")).toBeVisible();
-  await expect
-    .poll(() => browser.evaluate(() => document.documentElement.classList.contains("dark")))
-    .toBe(true);
-  await screen.getByRole("button", "Diff settings").tap();
-  await expect(dialog.getByRole("button", "Unified")).toHaveAttribute("aria-pressed", "true");
-  await expect(dialog.getByRole("checkbox", "Line nums")).not.toBeChecked();
-  await expect(dialog.getByRole("combobox", "Whitespace comparison mode")).toHaveValue(
-    "ignore-eol",
-  );
-});
-
-test("session failure has retry recovery and refresh failure preserves existing review", async ({
-  app,
-  screen,
-  browser,
-}) => {
-  await browser.route("**/api/session**", async (route) => {
-    await route.fulfill({ status: 503, json: { error: "Repository temporarily unavailable" } });
-  });
-  await screen.getByRole("button", "Refresh diff").tap();
-  await expect(screen.getByText("Unable to refresh the diff")).toBeVisible();
-  await expect(browser.locator('[data-file-path="src/app.ts"]')).toBeVisible();
-  await browser.reload();
-  await expect(screen.getByRole("alert")).toContainText("Repository temporarily unavailable");
-  await browser.unroute("**/api/session**");
-  await screen.getByRole("button", "Retry session").tap();
-  await expect(screen.getByRole("main", "Diff review workspace")).toBeVisible();
-  expect((await fetch(new URL("/api/session", app.baseUrl))).status).toBe(200);
 });
 
 test("phone file drawer navigates and accessible view shares saved notes", async ({

@@ -1,11 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "./test.js";
+import { expect, openDefaultReview, test } from "./test.js";
 
 test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => localStorage.clear());
-  await page.goto("/");
-  await expect(page.getByRole("main")).toBeVisible();
-  await expect(page.locator('[data-file-path][aria-current="location"]')).toBeVisible();
+  await openDefaultReview(page);
 });
 
 test("loads the review shell and navigates files truthfully", async ({ diagnostics, page }) => {
@@ -22,13 +19,8 @@ test("loads the review shell and navigates files truthfully", async ({ diagnosti
   await expect(page.getByRole("main")).toBeVisible();
 });
 
-test("has no serious automated accessibility violations", async ({
-  browserName,
-  diagnostics,
-  page,
-}) => {
+test("has no serious automated accessibility violations", async ({ diagnostics, page }) => {
   void diagnostics;
-  test.skip(browserName !== "chromium", "Axe runs once; engine core paths run in every project.");
   const results = await new AxeBuilder({ page }).analyze();
   const blockers = results.violations.filter(
     ({ impact }) => impact === "critical" || impact === "serious",
