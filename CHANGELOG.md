@@ -24,6 +24,8 @@ All notable changes to DiffDeck. Versions follow [Semantic Versioning](https://s
 
 ### Changed
 
+- **Large working tree reviews open and refresh faster.** DiffDeck reads the original files from
+  the Git index in batches while keeping unchanged lines available to expand.
 - **Page reloads skip files the browser already has.** Scripts and styles have a content hash in
   their name, so browsers now keep them instead of checking each one on every reload. The page itself
   is still checked, and a script or style that no longer exists returns 404 instead of the page.
