@@ -847,7 +847,7 @@ function FileDiffSectionView({
           viewed={viewed}
         />
         {collapsed ? null : imageMimeType(file.path) != null ? (
-          <ImageDiff path={file.path} />
+          <ImageDiff path={file.path} gitStatus={file.gitStatus} />
         ) : (
           <UnsupportedFileBody
             title="Binary file not shown"

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Columns2, Layers3, PanelLeftClose } from "lucide-react";
-import type { ImageSideName, ImageSidePayload } from "../../../server/protocol.js";
+import type { DiffFileSummary, ImageSideName, ImageSidePayload } from "../../../server/protocol.js";
 import { api, ApiError } from "../../lib/api.js";
 import { cn } from "../../lib/cn.js";
 import { Button } from "../ui/button.js";
@@ -8,7 +8,7 @@ import { Button } from "../ui/button.js";
 type Mode = "side-by-side" | "overlay" | "swipe";
 type ImageSide = ImageSidePayload;
 
-export function ImageDiff({ path }: { path: string }) {
+export function ImageDiff({ path, gitStatus }: Pick<DiffFileSummary, "path" | "gitStatus">) {
   const [mode, setMode] = useState<Mode>("side-by-side");
   const [swipe, setSwipe] = useState(50);
   const [sides, setSides] = useState<{ old: ImageSide | null; new: ImageSide | null } | null>(null);
@@ -19,8 +19,8 @@ export function ImageDiff({ path }: { path: string }) {
     const loadImages = async () => {
       try {
         const [oldSide, newSide] = await Promise.all([
-          loadSide(path, "old"),
-          loadSide(path, "new"),
+          gitStatus === "added" ? null : loadSide(path, "old"),
+          gitStatus === "deleted" ? null : loadSide(path, "new"),
         ]);
         if (!cancelled) setSides({ old: oldSide, new: newSide });
       } catch (reason) {
@@ -31,7 +31,7 @@ export function ImageDiff({ path }: { path: string }) {
     return () => {
       cancelled = true;
     };
-  }, [path]);
+  }, [path, gitStatus]);
 
   const both = sides?.old != null && sides.new != null;
   const activeMode = both ? mode : "side-by-side";
