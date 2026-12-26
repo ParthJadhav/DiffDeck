@@ -255,6 +255,14 @@ test("the accessible patch composer keeps typing and hands the keyboard back on 
     .getByRole("button", { name: /^Comment$/ })
     .first()
     .click();
+  await expect(composer).toHaveValue("");
+  await page.keyboard.type("discard this draft");
+  await page
+    .getByRole("button", { name: /^Comment$/ })
+    .nth(1)
+    .click();
+  await expect(composer).toHaveValue("");
+  await expect(composer).toBeFocused();
   await page.keyboard.type("saved linear note");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(
