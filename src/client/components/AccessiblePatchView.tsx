@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { FileDiffMetadata } from "@pierre/diffs";
 import {
   ArrowDown,
@@ -29,7 +29,9 @@ import { Textarea } from "./ui/textarea.js";
 
 const MAX_ACCESSIBLE_ROWS = 2_000;
 
-type Composer = { body: string; intent?: NoteIntent; key: string };
+type Composer = { id: string; key: string };
+type Draft = { body: string; intent?: NoteIntent };
+type ChangedRow = Extract<AccessiblePatchRow, { side: string }>;
 
 type AccessiblePatchViewProps = {
   comments: readonly CommentExportRecord[];
@@ -52,7 +54,7 @@ export function AccessiblePatchView(props: AccessiblePatchViewProps) {
 }
 
 function AccessiblePatchViewContent({
-  comments,
+  comments: allComments,
   error,
   file,
   fileDiff,
@@ -72,6 +74,10 @@ function AccessiblePatchViewContent({
           row.kind === "addition" || row.kind === "deletion",
       ),
     [rows],
+  );
+  const comments = useMemo(
+    () => allComments.filter((comment) => comment.filePath === file.path),
+    [allComments, file.path],
   );
   const [currentChange, setCurrentChange] = useState(() =>
     findInitialChange(changedRows, file.path),
@@ -106,7 +112,7 @@ function AccessiblePatchViewContent({
         if (path !== file.path) return;
         const first = changedRows[0];
         if (first == null) return;
-        setComposer({ body: "", key: first.key });
+        setComposer({ id: newCommentId("line"), key: first.key });
         focusChange(0);
       }),
     [changedRows, file.path, focusChange],
@@ -137,48 +143,54 @@ function AccessiblePatchViewContent({
     return () => window.removeEventListener("keydown", navigateByKeyboard);
   }, [currentChange, nextIndex, previousIndex]);
 
-  const copyLineLink = async (row: Extract<AccessiblePatchRow, { side: string }>) => {
-    const href = window.location.href;
-    try {
-      await copyTextToClipboard(
-        buildDiffDeepLink(href, file.path, {
-          line: lineForChangedRow(row),
-          side: row.side,
-        }),
-      );
-      toast.success("Copied link to changed line", {
-        description: hasCapabilityToken(href)
-          ? "This remote-mode link contains the access token. Treat it as a secret."
-          : undefined,
-      });
-    } catch {
-      toast.error("Unable to copy the changed-line link");
-    }
-  };
+  const copyLineLink = useCallback(
+    async (row: ChangedRow) => {
+      const href = window.location.href;
+      try {
+        await copyTextToClipboard(
+          buildDiffDeepLink(href, file.path, {
+            line: lineForChangedRow(row),
+            side: row.side,
+          }),
+        );
+        toast.success("Copied link to changed line", {
+          description: hasCapabilityToken(href)
+            ? "This remote-mode link contains the access token. Treat it as a secret."
+            : undefined,
+        });
+      } catch {
+        toast.error("Unable to copy the changed-line link");
+      }
+    },
+    [file.path],
+  );
 
-  const saveComment = (row: Extract<AccessiblePatchRow, { side: string }>) => {
-    if (fileDiff == null || composer == null) return;
-    const body = composer.body.trim();
-    if (body.length === 0) return;
-    const lineNumber = lineForChangedRow(row);
-    onCommentSaved({
-      body,
-      contextLines: buildCommentContext({
-        fileDiff,
+  const saveComment = useCallback(
+    (row: ChangedRow, draft: Draft) => {
+      if (fileDiff == null || composer == null) return;
+      const body = draft.body.trim();
+      if (body.length === 0) return;
+      const lineNumber = lineForChangedRow(row);
+      onCommentSaved({
+        body,
+        contextLines: buildCommentContext({
+          fileDiff,
+          lineNumber,
+          side: row.side,
+          unresolvedFile: null,
+        }),
+        filePath: file.path,
+        id: composer.id,
+        intent: draft.intent,
         lineNumber,
+        scope: "line",
         side: row.side,
-        unresolvedFile: null,
-      }),
-      filePath: file.path,
-      id: newCommentId("line"),
-      intent: composer.intent,
-      lineNumber,
-      scope: "line",
-      side: row.side,
-    });
-    setComposer(null);
-    toast.success("Added review note");
-  };
+      });
+      setComposer(null);
+      toast.success("Added review note");
+    },
+    [composer, file.path, fileDiff, onCommentSaved],
+  );
 
   return (
     <main
@@ -281,7 +293,7 @@ function AccessiblePatchViewContent({
   );
 }
 
-function AccessiblePatchRows({
+const AccessiblePatchRows = memo(function AccessiblePatchRows({
   allRowCount,
   comments,
   composer,
@@ -297,8 +309,8 @@ function AccessiblePatchRows({
   composer: Composer | null;
   filePath: string;
   onComposerChange: (composer: Composer | null) => void;
-  onCopyLineLink: (row: Extract<AccessiblePatchRow, { side: string }>) => Promise<void>;
-  onSaveComment: (row: Extract<AccessiblePatchRow, { side: string }>) => void;
+  onCopyLineLink: (row: ChangedRow) => Promise<void>;
+  onSaveComment: (row: ChangedRow, draft: Draft) => void;
   rowRefs: React.RefObject<Map<string, HTMLLIElement>>;
   rows: readonly AccessiblePatchRow[];
 }) {
@@ -344,7 +356,6 @@ function AccessiblePatchRows({
             row.kind === "addition" || row.kind === "deletion"
               ? comments.filter(
                   (comment) =>
-                    comment.filePath === filePath &&
                     (comment.scope ?? "line") === "line" &&
                     comment.side === row.side &&
                     comment.lineNumber === line,
@@ -389,7 +400,7 @@ function AccessiblePatchRows({
                   <Button
                     size="xs"
                     variant="ghost"
-                    onClick={() => onComposerChange({ body: "", key: row.key })}
+                    onClick={() => onComposerChange({ id: newCommentId("line"), key: row.key })}
                   >
                     <MessageSquarePlus aria-hidden="true" />
                     Comment{rowComments.length > 0 ? ` (${rowComments.length})` : ""}
@@ -422,53 +433,72 @@ function AccessiblePatchRows({
                 </aside>
               ) : null}
               {changed && composer?.key === row.key ? (
-                <div className="border-t border-border bg-background p-2">
-                  <label className="text-[11px] font-medium">
-                    Comment on {row.side === "additions" ? "new" : "old"} line{" "}
-                    {lineForChangedRow(row)}
-                    <Textarea
-                      autoFocus
-                      className="mt-1 min-h-20 resize-y text-xs"
-                      onChange={(event) =>
-                        onComposerChange({ ...composer, body: event.target.value })
-                      }
-                      onKeyDown={(event) => {
-                        if (isSubmitShortcut(event.nativeEvent)) {
-                          event.preventDefault();
-                          if (composer.body.trim().length > 0) onSaveComment(row);
-                        } else if (event.key === "Escape") {
-                          event.preventDefault();
-                          onComposerChange(null);
-                          rowRefs.current.get(row.key)?.focus({ preventScroll: true });
-                        }
-                      }}
-                      placeholder="What should change?"
-                      value={composer.body}
-                    />
-                  </label>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                    <NoteIntentPicker
-                      intent={composer.intent}
-                      onChange={(intent) => onComposerChange({ ...composer, intent })}
-                    />
-                    <Button
-                      disabled={composer.body.trim().length === 0}
-                      onClick={() => onSaveComment(row)}
-                      size="xs"
-                    >
-                      Add note
-                    </Button>
-                    <Button onClick={() => onComposerChange(null)} size="xs" variant="ghost">
-                      Cancel
-                    </Button>
-                    <ComposerHint action="add" />
-                  </div>
-                </div>
+                <PatchComposer
+                  key={composer.id}
+                  row={row}
+                  onSave={(draft) => onSaveComment(row, draft)}
+                  onCancel={() => onComposerChange(null)}
+                  onEscape={() => {
+                    onComposerChange(null);
+                    rowRefs.current.get(row.key)?.focus({ preventScroll: true });
+                  }}
+                />
               ) : null}
             </li>
           );
         })}
       </ol>
+    </div>
+  );
+});
+
+// Keep keystrokes local so editing a note doesn't rebuild up to 2,000 patch rows.
+function PatchComposer({
+  row,
+  onSave,
+  onCancel,
+  onEscape,
+}: {
+  row: ChangedRow;
+  onSave: (draft: Draft) => void;
+  onCancel: () => void;
+  onEscape: () => void;
+}) {
+  const [draft, setDraft] = useState<Draft>({ body: "" });
+  return (
+    <div className="border-t border-border bg-background p-2">
+      <label className="text-[11px] font-medium">
+        Comment on {row.side === "additions" ? "new" : "old"} line {lineForChangedRow(row)}
+        <Textarea
+          autoFocus
+          className="mt-1 min-h-20 resize-y text-xs"
+          onChange={(event) => setDraft({ ...draft, body: event.target.value })}
+          onKeyDown={(event) => {
+            if (isSubmitShortcut(event.nativeEvent)) {
+              event.preventDefault();
+              if (draft.body.trim().length > 0) onSave(draft);
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              onEscape();
+            }
+          }}
+          placeholder="What should change?"
+          value={draft.body}
+        />
+      </label>
+      <div className="mt-1.5 flex flex-wrap items-center gap-1">
+        <NoteIntentPicker
+          intent={draft.intent}
+          onChange={(intent) => setDraft({ ...draft, intent })}
+        />
+        <Button disabled={draft.body.trim().length === 0} onClick={() => onSave(draft)} size="xs">
+          Add note
+        </Button>
+        <Button onClick={onCancel} size="xs" variant="ghost">
+          Cancel
+        </Button>
+        <ComposerHint action="add" />
+      </div>
     </div>
   );
 }

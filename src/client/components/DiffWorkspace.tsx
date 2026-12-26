@@ -250,7 +250,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
         }
       >
         <AccessiblePatchView
-          comments={commentExports.filter((comment) => comment.filePath === selectedFile.path)}
+          comments={commentExports}
           error={fileDiffErrors[selectedFile.path]}
           file={selectedFile}
           fileDiff={fileDiffs[selectedFile.path]}
