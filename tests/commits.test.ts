@@ -68,9 +68,11 @@ describe("commits under review", () => {
     expect(unwrapProse(wrapped)).toBe(wrapped.replace("wrapped\nhere", "wrapped here"));
   });
 
-  test("narrows to pathspecs and stays empty when nothing resolves", () => {
+  test("narrows to pathspecs and skips empty or unresolved ranges", () => {
     const repo = createHistory();
     expect(listCommits(repo, ["main", "feature", "--", "b.txt"])).toHaveLength(1);
+    expect(listCommits(repo, ["HEAD", "--", "b.txt"])).toEqual([]);
+    expect(listCommits(repo, ["feature..feature"])).toEqual([]);
     expect(listCommits(repo, [])).toEqual([]);
     expect(listCommits(repo, ["missing-branch"])).toEqual([]);
     expect(listCommits(tmpdir(), ["main...feature"])).toEqual([]);
