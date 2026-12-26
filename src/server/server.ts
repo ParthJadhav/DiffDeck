@@ -172,7 +172,7 @@ export async function startServer(
     }
   });
 
-  app.get("/api/events", (_request, response) => {
+  app.get("/api/events", (request, response) => {
     response.setHeader("content-type", "text/event-stream");
     response.setHeader("cache-control", "no-cache");
     response.setHeader("connection", "keep-alive");
@@ -182,7 +182,7 @@ export async function startServer(
     );
     eventClients.add(response);
     watchUntil = Number.POSITIVE_INFINITY;
-    response.once("close", () => {
+    request.once("close", () => {
       eventClients.delete(response);
       // Keep a short grace period for page reloads and transient SSE drops.
       if (eventClients.size === 0) watchUntil = performance.now() + Math.min(8 * interval, 6_000);
