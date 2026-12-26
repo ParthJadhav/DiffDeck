@@ -1057,6 +1057,28 @@ describe("client files", () => {
     expect(asset.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
   });
 
+  test("compresses full assets and preserves byte ranges", async () => {
+    const { base, clientDir } = await startWithClient();
+    const script = "export {};\n".repeat(200);
+    writeFileSync(join(clientDir, "assets", "index-a1b2c3d4.js"), script);
+    const url = `${base}/assets/index-a1b2c3d4.js`;
+    const headers = { "accept-encoding": "gzip" };
+    const asset = await fetch(url, { headers });
+    expect(asset.headers.get("content-encoding")).toBe("gzip");
+    expect(asset.headers.get("cache-control")).toContain("immutable");
+    expect(await asset.text()).toBe(script);
+
+    const etag = asset.headers.get("etag") ?? "";
+    const unchanged = await fetch(url, { headers: { ...headers, "if-none-match": etag } });
+    expect(unchanged.status).toBe(304);
+    expect(unchanged.headers.get("vary")).toContain("Accept-Encoding");
+
+    const partial = await fetch(url, { headers: { ...headers, range: "bytes=0-1499" } });
+    expect(partial.status).toBe(206);
+    expect(partial.headers.get("content-encoding")).toBeNull();
+    expect(await partial.text()).toBe(script.slice(0, 1500));
+  });
+
   test("reports a missing asset instead of serving the page or caching it", async () => {
     const { base } = await startWithClient();
     for (const path of ["/assets/index-00000000.js", "/assets/"]) {
@@ -1089,6 +1111,54 @@ describe("client files", () => {
     const upgraded = await fetch(`${base}/`, { headers: { "if-none-match": etags[0] ?? "" } });
     expect(upgraded.status).toBe(200);
     expect(await upgraded.text()).toContain("<title>two</title>");
+  });
+});
+
+describe("response compression", () => {
+  test("negotiates compression for diff data and skips very large responses", async () => {
+    const session = createSession("review");
+    const contents = "const value = 1;\n".repeat(500);
+    session.unresolvedFiles.set("review.txt", contents);
+    session.unresolvedFiles.set("large.txt", "x".repeat(10 * 1024 * 1024));
+    const server = await startServer(fakeSource(session), 0, "127.0.0.1");
+    servers.push(server);
+    const get = (path: string, encoding: string) =>
+      fetch(`${server.url}api/unresolved-file?path=${path}`, {
+        headers: { "accept-encoding": encoding },
+      });
+
+    const plain = await get("review.txt", "identity");
+    expect(plain.headers.get("content-encoding")).toBeNull();
+    expect(plain.headers.get("vary")).toContain("Accept-Encoding");
+    const expected = await plain.json();
+    expect(expected).toMatchObject({ contents });
+    for (const encoding of ["gzip", "br"]) {
+      const compressed = await get("review.txt", encoding);
+      expect(compressed.headers.get("content-encoding")).toBe(encoding);
+      expect(await compressed.json()).toEqual(expected);
+    }
+
+    const large = await get("large.txt", "gzip");
+    expect(large.status).toBe(200);
+    expect(large.headers.get("content-encoding")).toBeNull();
+    await large.body?.cancel();
+  });
+
+  test("delivers watch events immediately without compression", async () => {
+    const server = await startServer(fakeSource(createSession("first")), 0, "127.0.0.1");
+    servers.push(server);
+    const events = await fetch(`${server.url}api/events`, {
+      headers: { "accept-encoding": "gzip, br" },
+      signal: AbortSignal.timeout(2000),
+    });
+    const reader = events.body!.getReader();
+    try {
+      expect(events.headers.get("content-encoding")).toBeNull();
+      const { value } = await reader.read();
+      expect(new TextDecoder().decode(value)).toContain("event: ready");
+    } finally {
+      await reader.cancel();
+    }
   });
 });
 

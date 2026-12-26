@@ -41,7 +41,7 @@ try {
     { cwd: temporaryRoot, stdio: "pipe" },
   );
 
-  // The build bundles everything but Express and open, so these would only slow the install.
+  // The build already bundles these client libraries, so installing them again would slow setup.
   const installedModules = join(installRoot, "node_modules");
   for (const name of ["react", "shiki", "@pierre/diffs"]) {
     if (existsSync(join(installedModules, name)))

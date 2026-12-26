@@ -1,3 +1,4 @@
+import compression from "compression";
 import express from "express";
 import { createServer as createHttpServer } from "node:http";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -5,6 +6,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { extname, join } from "node:path";
 import { tmpdir } from "node:os";
+import { constants } from "node:zlib";
 import type { AddressInfo } from "node:net";
 import { buildCacheKey } from "./cacheKey.js";
 import type { DiffSource } from "./diffSource.js";
@@ -96,6 +98,24 @@ function getIndexHtml(clientDir: string): string {
     : "<!doctype html><html><body><main>DiffDeck client is not built.</main></body></html>";
 }
 
+// Larger responses cost more CPU to compress than most local reviews save in transfer time.
+const MAX_COMPRESSED_BYTES = 10 * 1024 * 1024;
+
+function shouldCompress(request: express.Request, response: express.Response): boolean {
+  if (request.method !== "GET" && request.method !== "HEAD") return false;
+  // Revalidation drops Content-Type, so the middleware cannot infer Vary on a 304.
+  if (response.statusCode === 304) response.vary("Accept-Encoding");
+  // Only complete responses with a known length. This keeps byte ranges intact
+  // and prevents the compressor from buffering watch events.
+  const length = response.getHeader("content-length");
+  return (
+    response.statusCode === 200 &&
+    length != null &&
+    Number(length) <= MAX_COMPRESSED_BYTES &&
+    compression.filter(request, response)
+  );
+}
+
 export async function startServer(
   source: DiffSource,
   port: number,
@@ -105,6 +125,13 @@ export async function startServer(
   const clientDir = options.clientDir ?? getClientDir();
   const app = express();
   const eventClients = new Set<express.Response>();
+  app.use(
+    compression({
+      filter: shouldCompress,
+      level: 1,
+      brotli: { params: { [constants.BROTLI_PARAM_QUALITY]: 1 } },
+    }),
+  );
   app.use(express.json({ limit: "1mb" }));
   app.use(express.urlencoded({ extended: false, limit: "1mb" }));
   app.use("/api", (request, response, next) => {
