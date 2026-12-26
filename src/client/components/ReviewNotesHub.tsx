@@ -50,7 +50,7 @@ export function ReviewNotesHub({
   comments: readonly CommentExportRecord[];
   footer?: ReactNode;
   header?: ReactNode;
-  onDelete: (comment: CommentExportRecord) => void;
+  onDelete: (id: string) => void;
   onJump: (comment: CommentExportRecord) => void;
   onUpdate: (comment: CommentExportRecord) => void;
 }) {
@@ -256,7 +256,7 @@ const NoteCard = memo(function NoteCard({
   comment: CommentExportRecord;
   editing: NoteDraft | null;
   onCancelEdit: (id: string) => void;
-  onDelete: (comment: CommentExportRecord) => void;
+  onDelete: (id: string) => void;
   onEditChange: (draft: NoteDraft & { id: string }) => void;
   onJump: (comment: CommentExportRecord) => void;
   onUpdate: (comment: CommentExportRecord) => void;
@@ -316,7 +316,7 @@ const NoteCard = memo(function NoteCard({
             <NoteAction
               label={`Delete note in ${comment.filePath}`}
               title="Delete"
-              onClick={() => onDelete(comment)}
+              onClick={() => onDelete(comment.id)}
               destructive
             >
               <Trash2 />
