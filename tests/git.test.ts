@@ -23,6 +23,7 @@ import {
 } from "../src/server/git.js";
 import { headDiffArgs, rootDiffArgs } from "../src/server/pathspecs.js";
 import { readImageSide } from "../src/server/repositoryActions.js";
+import { readIndexBatch } from "../src/server/indexBatch.js";
 
 const tempRepos: string[] = [];
 
@@ -774,6 +775,49 @@ describe("buildDiffSession", () => {
     expect(() => buildDiffSessionFromRawDiff(repo, repo, ["main"], rawDiff)).toThrow(
       "Unable to resolve a changed file path.",
     );
+  });
+
+  test("keeps full index context across batches, unusual paths and missing entries", () => {
+    const repo = mkdtempSync(join(tmpdir(), "diffdeck-index-batch-"));
+    tempRepos.push(repo);
+    runGit(repo, ["init", "-q"]);
+    runGit(repo, ["config", "core.autocrlf", "false"]);
+    const paths = [
+      "a with spaces.txt",
+      "b missing.txt",
+      "c\nnewline.txt",
+      "d\ttab.txt",
+      ...Array.from({ length: 260 }, (_, i) => `é-${i}.txt`),
+    ];
+    const contents = (path: string, change: string) =>
+      [`前 ${path}`, "1", "2", "3", change, "4", "5", "6", "tail"].join("\r\n");
+    for (const path of paths) writeFileSync(join(repo, path), contents(path, "old"));
+    runGit(repo, ["add", "."]);
+    for (const path of paths) writeFileSync(join(repo, path), contents(path, "new"));
+    const raw = getRawDiff(repo, []);
+    runGit(repo, ["rm", "--cached", "-f", "b missing.txt"]);
+    // Check the fast path directly. A broken batch reader would otherwise
+    // pass the session assertions below by falling back to git show.
+    const requests = processPatch(raw)
+      .files.slice(-2)
+      .map((file) => ({
+        path: file.name,
+        objectId: file.prevObjectId!,
+      }));
+    const batch = readIndexBatch(repo, requests);
+    expect(batch.size).toBe(2);
+    for (const { path } of requests) expect(batch.get(path)).toBe(contents(path, "old"));
+    const session = buildDiffSessionFromRawDiff(repo, repo, [], raw);
+    expect(session.files).toHaveLength(paths.length);
+    for (const path of paths) {
+      const diff = session.fileDiffs.get(path);
+      if (path === "b missing.txt") {
+        expect(diff?.isPartial).toBe(true);
+        continue;
+      }
+      expect(diff?.deletionLines.join("")).toBe(contents(path, "old"));
+      expect(diff?.additionLines.join("")).toBe(contents(path, "new"));
+    }
   });
 
   test("keeps partial metadata when worktree hydration inputs disappear", () => {

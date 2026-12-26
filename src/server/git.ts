@@ -15,6 +15,7 @@ import {
   withoutDiffFilter,
 } from "./pathspecs.js";
 import { DiffdeckError } from "./errors.js";
+import { readIndexBatch } from "./indexBatch.js";
 import { describeNewFiles } from "./newFiles.js";
 import { processFile, processPatch } from "./patchParser.js";
 import type { DiffBuildOptions, DiffSession } from "./types.js";
@@ -665,9 +666,8 @@ function readWorktreeFile(
   }
 }
 
-function readIndexFile(repoRoot: string, path: string): string | null {
-  return tryGit(repoRoot, ["show", `:${path}`]);
-}
+// Limit both the number of requests and the temporary copy of their contents.
+const INDEX_BATCH_SIZE = 256;
 
 function createFileContents(name: string, contents: string): FileContents {
   return {
@@ -723,6 +723,7 @@ function applyGitHeaderPaths(
 
 function hydrateFileDiff(
   repoRoot: string,
+  indexContents: ReadonlyMap<string, string>,
   rawFileDiff: string | undefined,
   partialFileDiff: FileDiffMetadata,
   gitHeaderPaths: GitDiffHeaderPaths | undefined,
@@ -735,7 +736,10 @@ function hydrateFileDiff(
 
   const oldPath = gitHeaderPaths?.oldPath ?? partialFileDiff.prevName ?? partialFileDiff.name;
   const newPath = gitHeaderPaths?.newPath ?? partialFileDiff.name;
-  const oldContents = partialFileDiff.type === "new" ? "" : readIndexFile(repoRoot, oldPath);
+  const oldContents =
+    partialFileDiff.type === "new"
+      ? ""
+      : (indexContents.get(oldPath) ?? tryGit(repoRoot, ["show", `:${oldPath}`]));
   const newContents = partialFileDiff.type === "deleted" ? "" : readWorktreeFile(repoRoot, newPath);
 
   if (oldContents == null) {
@@ -983,6 +987,8 @@ export function buildDiffSessionFromRawDiff(
     const rawFileDiffs = splitRawDiffFiles(parseableRawDiff);
     const parserRawFileDiffs = splitRawDiffFiles(normalizedDiff.rawDiff);
     const canHydrateFromWorktree = diffArgs.length === 0;
+    const binaryFiles = rawFileDiffs.map(isBinaryFileDiff);
+    let indexContents = new Map<string, string>();
     logger?.(`upstream parser returned ${parsedPatch.files.length} file(s)`);
     for (const [index, partialFileDiff] of parsedPatch.files.entries()) {
       const rawFileDiff = rawFileDiffs[index];
@@ -994,10 +1000,29 @@ export function buildDiffSessionFromRawDiff(
         }`,
       );
       applyGitHeaderPaths(partialFileDiff, gitHeaderPaths);
-      const binary = isBinaryFileDiff(rawFileDiff);
+      if (canHydrateFromWorktree && index % INDEX_BATCH_SIZE === 0) {
+        const entries = parsedPatch.files
+          .slice(index, index + INDEX_BATCH_SIZE)
+          .flatMap((file, i) => {
+            const path = normalizedDiff.filePaths[index + i]?.oldPath;
+            const objectId = file.prevObjectId;
+            if (path == null || objectId == null || file.type === "new" || binaryFiles[index + i])
+              return [];
+            return [{ path, objectId }];
+          });
+        indexContents = readIndexBatch(repoRoot, entries);
+      }
+      const binary = binaryFiles[index];
       const fileDiff =
         canHydrateFromWorktree && !binary
-          ? hydrateFileDiff(repoRoot, parserRawFileDiff, partialFileDiff, gitHeaderPaths, logger)
+          ? hydrateFileDiff(
+              repoRoot,
+              indexContents,
+              parserRawFileDiff,
+              partialFileDiff,
+              gitHeaderPaths,
+              logger,
+            )
           : partialFileDiff;
       fileDiff.cacheKey = buildCacheKey("diff", fileDiff.name, rawFileDiff ?? rawDiff);
       const existingFileDiff = fileDiffs.get(fileDiff.name);
