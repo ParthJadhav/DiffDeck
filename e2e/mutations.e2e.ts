@@ -376,6 +376,36 @@ test("the terminal packet reaches CLI stdout and a missing editor explains itsel
   }
 });
 
+test("staged image additions and deletions request only the side present in the diff", async ({
+  diagnostics,
+  page,
+}) => {
+  void diagnostics;
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>';
+  const fixture = createRepo({ ".gitattributes": "*.svg -diff\n", "old.svg": svg });
+  git(fixture.repo, "mv", "old.svg", "new.svg");
+  // This untracked replacement is not the after side of the staged deletion.
+  writeRepoFile(fixture.repo, "old.svg", svg);
+  const server = await launchDiffdeck(fixture.repo, ["--cached", "--no-renames"]);
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    const { pathname, searchParams } = new URL(request.url());
+    if (pathname === "/api/image") {
+      requests.push(`${searchParams.get("path")}:${searchParams.get("side")}`);
+    }
+  });
+  try {
+    await page.goto(`${server.baseURL}/`);
+    await expect(page.getByText("No before image")).toBeVisible();
+    await expect(page.getByText("No after image")).toBeVisible();
+    expect(requests.toSorted()).toEqual(["new.svg:new", "old.svg:old"]);
+  } finally {
+    await page.goto("about:blank");
+    await server.stop();
+    fixture.cleanup();
+  }
+});
+
 test("cached diffs expose staged renames and the unstage write action", async ({
   diagnostics,
   page,
