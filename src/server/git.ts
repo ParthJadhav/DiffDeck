@@ -535,11 +535,30 @@ function splitLineEnding(line: string): { body: string; ending: string } {
   return { body: line, ending: "" };
 }
 
+// Only file headers need path rewriting. Keep the first @@ line and the
+// rest of its file together, including any --- or +++ lines inside hunks.
+function splitParserHeaders(rawDiff: string): string[] {
+  const chunks: string[] = [];
+  let start = 0;
+  while (start < rawDiff.length) {
+    const end = rawDiff.startsWith("@@ ", start)
+      ? rawDiff.indexOf(`\n${DIFF_GIT_PREFIX}`, start)
+      : rawDiff.indexOf("\n", start);
+    if (end === -1) {
+      chunks.push(rawDiff.slice(start));
+      break;
+    }
+    chunks.push(rawDiff.slice(start, end + 1));
+    start = end + 1;
+  }
+  return chunks;
+}
+
 function normalizeRawGitDiffForParser(rawDiff: string): ParserNormalizedDiff {
   const filePaths: Array<GitDiffHeaderPaths | undefined> = [];
   let currentFileIndex = -1;
   let inFileHeader = false;
-  const rawDiffLines = rawDiff.split(/(?<=\n)/);
+  const rawDiffLines = splitParserHeaders(rawDiff);
   const rawDiffForParser = rawDiffLines
     .map((line) => {
       const { body, ending } = splitLineEnding(line);
@@ -683,13 +702,28 @@ function isBinaryFileDiff(rawFileDiff: string | undefined): boolean {
 }
 
 function splitRawDiffFiles(rawDiff: string): string[] {
-  return rawDiff
-    .split(/(?=^diff --git)/gm)
-    .map((fileDiff) => fileDiff.trimStart())
-    .filter((fileDiff) => fileDiff.startsWith("diff --git"));
+  // Match the same line starts as /^diff --git/m without a zero-width
+  // split, which tests the boundary at every character of a large patch.
+  const files: string[] = [];
+  let start = 0;
+  for (const match of rawDiff.matchAll(/^diff --git/gm)) {
+    const previous = rawDiff.slice(start, match.index).trimStart();
+    if (previous.startsWith("diff --git")) files.push(previous);
+    start = match.index;
+  }
+  const last = rawDiff.slice(start).trimStart();
+  if (last.startsWith("diff --git")) files.push(last);
+  return files;
 }
 
 function stripCombinedDiffFiles(rawDiff: string): string {
+  if (
+    !rawDiff.includes("diff --cc ") &&
+    !rawDiff.includes("diff --combined ") &&
+    !rawDiff.includes("* Unmerged path ")
+  )
+    return rawDiff;
+
   let skippingCombinedFile = false;
   return rawDiff
     .split(/(?<=\n)/)
