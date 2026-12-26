@@ -121,6 +121,39 @@ export async function startServer(
     next();
   });
 
+  // Keep watching before the first browser connects, including for API-only
+  // callers. After the last event stream closes, defer the next check until
+  // an authenticated request needs the snapshot again.
+  const interval = options.watchInterval ?? 750;
+  let watchUntil = Number.POSITIVE_INFINITY;
+  let deferred = false;
+  let pending: Promise<void> | undefined;
+  const poll = async () => {
+    try {
+      const next = await source.poll();
+      if (next != null)
+        notifySnapshot(eventClients, { snapshotId: next.snapshotId, reason: "watch" });
+    } catch (error) {
+      notifyClients(eventClients, "error", { message: formatServerError(error) });
+    }
+  };
+  const checkForChanges = () => {
+    pending ??= poll().finally(() => {
+      pending = undefined;
+      deferred = false;
+    });
+    return pending;
+  };
+
+  if (options.watch === true) {
+    // Concurrent reads share one catch-up poll. A reconnect also needs
+    // the current snapshot in its first ready event.
+    app.use("/api", async (_request, response, next) => {
+      if (deferred) await checkForChanges();
+      if (!response.destroyed) next();
+    });
+  }
+
   app.get("/api/session", (request, response) => {
     const session = request.query.refresh === "1" ? source.refresh() : source.current();
     response.json(serializeSession(source, session, options));
@@ -148,7 +181,12 @@ export async function startServer(
       `event: ready\ndata: ${JSON.stringify({ snapshotId: source.current().snapshotId })}\n\n`,
     );
     eventClients.add(response);
-    request.on("close", () => eventClients.delete(response));
+    watchUntil = Number.POSITIVE_INFINITY;
+    request.once("close", () => {
+      eventClients.delete(response);
+      // Keep a short grace period for page reloads and transient SSE drops.
+      if (eventClients.size === 0) watchUntil = performance.now() + Math.min(8 * interval, 6_000);
+    });
   });
 
   app.post("/api/review-packet", (request, response) => {
@@ -402,21 +440,11 @@ export async function startServer(
 
   let watchTimer: ReturnType<typeof setInterval> | undefined;
   if (options.watch === true) {
-    let polling = false;
-    const poll = async () => {
-      if (polling) return;
-      polling = true;
-      try {
-        const next = await source.poll();
-        if (next != null)
-          notifySnapshot(eventClients, { snapshotId: next.snapshotId, reason: "watch" });
-      } catch (error) {
-        notifyClients(eventClients, "error", { message: formatServerError(error) });
-      } finally {
-        polling = false;
-      }
-    };
-    watchTimer = setInterval(() => void poll(), options.watchInterval ?? 750);
+    watchTimer = setInterval(() => {
+      if (pending != null) return;
+      if (performance.now() >= watchUntil) deferred = true;
+      else void checkForChanges();
+    }, interval);
     watchTimer.unref();
   }
 

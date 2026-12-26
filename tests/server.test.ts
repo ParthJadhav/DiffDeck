@@ -989,6 +989,67 @@ describe("server capabilities", () => {
     expect((await fetch(`${timeoutServer.url}api/structural?path=a.txt`)).status).toBe(504);
   });
 
+  test("watch pauses only after the last disconnect and catches up before serving reads", async () => {
+    let current = createSession("first");
+    let disk = current;
+    let polls = 0;
+    const source = fakeSource(current, {
+      current: () => current,
+      poll: async () => {
+        polls++;
+        await Bun.sleep(15);
+        if (disk === current) return null;
+        current = disk;
+        return current;
+      },
+    });
+    const server = await startServer(source, 0, "127.0.0.1", {
+      watch: true,
+      watchInterval: 30,
+      capabilityToken: "watch-test",
+    });
+    servers.push(server);
+    const endpoint = (name: string) => new URL(`api/${name}?token=watch-test`, server.url);
+    const connect = async () => {
+      const controller = new AbortController();
+      const response = await fetch(endpoint("events"), { signal: controller.signal });
+      const ready = await response.body!.getReader().read();
+      return { controller, text: new TextDecoder().decode(ready.value) };
+    };
+    const first = await connect();
+    const other = await connect();
+    first.controller.abort();
+    await Bun.sleep(70);
+    const live = polls;
+    await Bun.sleep(100);
+    expect(polls).toBeGreaterThan(live);
+    other.controller.abort();
+    await Bun.sleep(390);
+    const paused = polls;
+    disk = createSession("offline");
+    const unauthorized = await fetch(new URL("api/session", server.url));
+    expect(unauthorized.status).toBe(401);
+    await Bun.sleep(100);
+    expect(polls).toBe(paused);
+    const read = async () => (await fetch(endpoint("session"))).json();
+    const sessions = await Promise.all([read(), read(), read()]);
+    for (const session of sessions) expect(session).toMatchObject({ snapshotId: disk.snapshotId });
+    expect(polls).toBe(paused + 1);
+
+    disk = createSession("reconnect");
+    await Bun.sleep(100);
+    expect(polls).toBe(paused + 1);
+    const again = await connect();
+    try {
+      expect(again.text).toContain(disk.snapshotId);
+      const reconnected = polls;
+      await Bun.sleep(100);
+      expect(polls).toBeGreaterThan(reconnected);
+    } finally {
+      again.controller.abort();
+    }
+  });
+
   test("watch polling installs an asynchronously prepared session without rebuilding it", async () => {
     const initial = createSession("watch-initial");
     const refreshed = createSession("watch-refreshed");
