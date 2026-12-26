@@ -96,10 +96,13 @@ type DiffDeckSessionProps = {
 function DiffDeckSession(props: DiffDeckSessionProps) {
   // The pool reads its options once. Languages introduced by a refresh load on demand.
   const [langs] = useState(() => languagesToPreload(props.session.files));
+  // The pool defaults to eight workers, each with its own highlighter.
+  // Keep one even for an empty review so a refresh can add files.
+  const [poolSize] = useState(() => Math.max(1, Math.min(8, props.session.files.length)));
   const model = useDiffDeckSessionModel(props);
   return (
     <WorkerPoolContextProvider
-      poolOptions={{ workerFactory }}
+      poolOptions={{ poolSize, workerFactory }}
       highlighterOptions={{ langs, theme: themeOptions, lineDiffType }}
     >
       <WorkerPoolRenderOptionsSync />
