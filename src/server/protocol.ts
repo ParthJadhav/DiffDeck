@@ -19,6 +19,11 @@ export function isDiffWhitespaceMode(value: unknown): value is DiffWhitespaceMod
   return typeof value === "string" && diffWhitespaceModes.includes(value as DiffWhitespaceMode);
 }
 
+export function reviewPacketFilename(snapshotId?: string): string {
+  const snapshot = snapshotId?.replace(/[^a-z0-9_-]/gi, "").slice(-16);
+  return `diffdeck-review-${snapshot || "packet"}.json`;
+}
+
 export type WriteAction = "stage" | "unstage" | "revert";
 
 export interface DiffFileSummary {

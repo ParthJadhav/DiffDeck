@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Braces, Check, Copy, Download, Eye, FileText, Send, Trash2, X } from "lucide-react";
+import { reviewPacketFilename } from "../../server/protocol.js";
 import { api } from "../lib/api.js";
 import {
   createReviewPacket,
@@ -84,6 +85,17 @@ export function HandoffBar(props: ReviewPacketInput) {
     }
   };
 
+  const handleDownload = () => {
+    // Save the exact preview, even if the review server has disconnected.
+    const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = reviewPacketFilename(props.snapshotId);
+    link.click();
+    // Give the browser time to start reading the blob before releasing it.
+    window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  };
+
   const handleSend = async () => {
     try {
       await api.sendReviewPacket(json);
@@ -138,19 +150,17 @@ export function HandoffBar(props: ReviewPacketInput) {
           for agent
         </span>
       </Button>
-      <form action={api.reviewPacketDownloadUrl()} method="post">
-        <input type="hidden" name="packet" value={json} />
-        <Button
-          aria-label="Download review packet as JSON"
-          type="submit"
-          variant="outline"
-          size="icon"
-          title="Download JSON packet"
-          className="size-8 text-muted-foreground hover:text-foreground [&_svg]:size-3.5"
-        >
-          <Download />
-        </Button>
-      </form>
+      <Button
+        aria-label="Download review packet as JSON"
+        type="button"
+        onClick={handleDownload}
+        variant="outline"
+        size="icon"
+        title="Download JSON packet"
+        className="size-8 text-muted-foreground hover:text-foreground [&_svg]:size-3.5"
+      >
+        <Download />
+      </Button>
       <Button
         variant="outline"
         size="icon"

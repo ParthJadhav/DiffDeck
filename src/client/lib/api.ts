@@ -88,6 +88,5 @@ export const api = {
   /** Prints the serialized packet in the terminal that launched DiffDeck. */
   sendReviewPacket: (packetJson: string) =>
     request<unknown>("/api/review-packet", postJson(packetJson)),
-  reviewPacketDownloadUrl: () => withCapabilityToken("/api/review-packet/download"),
   eventsUrl: () => withCapabilityToken("/api/events"),
 };
