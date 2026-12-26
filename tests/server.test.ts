@@ -964,6 +964,51 @@ describe("server capabilities", () => {
     }
   });
 
+  test("serves other files while structural comparisons run one at a time", async () => {
+    const repo = createWritableRepo();
+    const command = join(repo, "fake-difft");
+    const started = join(repo, "started");
+    const release = join(repo, "release");
+    writeFileSync(
+      command,
+      `#!/bin/sh
+cd "$(dirname "$0")"
+echo "$6" >> started
+while [ ! -f release ]; do sleep 0.02; done
+echo compared
+exit 1
+`,
+    );
+    chmodSync(command, 0o755);
+    const server = await startServer(gitSource(repo), 0, "127.0.0.1", {
+      structural: true,
+      structuralCommand: command,
+      structuralTimeoutMs: 2500,
+    });
+    servers.push(server);
+    const compare = () => fetch(`${server.url}api/structural?path=a.txt`);
+    const first = compare();
+    try {
+      for (let i = 0; i < 100 && !existsSync(started); i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(existsSync(started)).toBe(true);
+      const second = compare();
+      const file = await fetch(`${server.url}api/file-diff?path=a.txt`);
+      expect(file.status).toBe(200);
+      expect(readFileSync(started, "utf8").trim().split("\n")).toHaveLength(1);
+      writeFileSync(release, "");
+      for (const pending of [first, second]) {
+        expect(await (await pending).json()).toEqual({ output: "compared\n" });
+      }
+      const inputs = readFileSync(started, "utf8").trim().split("\n");
+      expect(inputs).toHaveLength(2);
+      for (const input of inputs) expect(existsSync(dirname(input))).toBe(false);
+    } finally {
+      writeFileSync(release, "");
+    }
+  });
+
   test("bounds structural adapter execution and returns successful output", async () => {
     const repo = createWritableRepo();
     const command = join(repo, "fake-difft");
@@ -978,6 +1023,9 @@ describe("server capabilities", () => {
     const success = await fetch(`${successServer.url}api/structural?path=a.txt`);
     expect(success.status).toBe(200);
     expect(await success.json()).toMatchObject({ output: "structural-success\n" });
+
+    writeFileSync(command, "#!/bin/sh\nhead -c 524289 /dev/zero\n");
+    expect((await fetch(`${successServer.url}api/structural?path=a.txt`)).status).toBe(504);
 
     writeFileSync(command, "#!/bin/sh\nsleep 1\n");
     const timeoutServer = await startServer(source, 0, "127.0.0.1", {

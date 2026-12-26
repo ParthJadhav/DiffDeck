@@ -1,7 +1,7 @@
 import express from "express";
 import { createServer as createHttpServer } from "node:http";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync, type ExecFileException } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { extname, join } from "node:path";
 import { tmpdir } from "node:os";
@@ -281,47 +281,52 @@ export async function startServer(
     response.status(202).json({ accepted: true });
   });
 
-  app.get("/api/structural", (request, response) => {
+  // Keep at most one Difftastic process per server, without making unrelated
+  // API calls and watch events wait for that process to finish.
+  let structuralQueue = Promise.resolve();
+  app.get("/api/structural", (request, response, next) => {
     if (options.structural !== true) {
       response.status(403).json({ error: "Structural diff mode is disabled." });
       return;
     }
     const path = request.query.path;
-    const session = source.current();
-    if (typeof path !== "string" || findFile(session, path) == null) {
-      response.status(404).json({ error: "The requested diff path is not authorized." });
-      return;
-    }
-    const fileDiff = session.fileDiffs.get(path);
-    if (fileDiff == null) {
-      response.status(404).json({ error: "No text diff is available for structural comparison." });
-      return;
-    }
-    const tempDirectory = mkdtempSync(join(tmpdir(), "diffdeck-structure-"));
-    const extension = extname(path);
-    const oldPath = join(tempDirectory, `before${extension}`);
-    const newPath = join(tempDirectory, `after${extension}`);
-    writeFileSync(oldPath, fileDiff.deletionLines.join(""));
-    writeFileSync(newPath, fileDiff.additionLines.join(""));
-    const result = spawnSync(
-      options.structuralCommand ?? "difft",
-      ["--color", "never", "--display", "inline", "--", oldPath, newPath],
-      {
-        encoding: "utf8",
-        timeout: options.structuralTimeoutMs ?? 5_000,
-        maxBuffer: 512 * 1024,
-      },
-    );
-    rmSync(tempDirectory, { force: true, recursive: true });
-    if (result.error != null && (result.error as NodeJS.ErrnoException).code === "ENOENT") {
-      response.status(501).json({ error: "Difftastic is not installed or not on PATH." });
-      return;
-    }
-    if (result.error != null || result.signal === "SIGTERM") {
-      response.status(504).json({ error: "Structural diff timed out or failed." });
-      return;
-    }
-    response.json({ output: result.stdout.slice(0, 512 * 1024) } satisfies StructuralPayload);
+    structuralQueue = structuralQueue
+      .then(async () => {
+        if (response.destroyed) return;
+        const session = source.current();
+        if (typeof path !== "string" || findFile(session, path) == null) {
+          response.status(404).json({ error: "The requested diff path is not authorized." });
+          return;
+        }
+        const fileDiff = session.fileDiffs.get(path);
+        if (fileDiff == null) {
+          response
+            .status(404)
+            .json({ error: "No text diff is available for structural comparison." });
+          return;
+        }
+        const tempDirectory = mkdtempSync(join(tmpdir(), "diffdeck-structure-"));
+        try {
+          const extension = extname(path);
+          const oldPath = join(tempDirectory, `before${extension}`);
+          const newPath = join(tempDirectory, `after${extension}`);
+          writeFileSync(oldPath, fileDiff.deletionLines.join(""));
+          writeFileSync(newPath, fileDiff.additionLines.join(""));
+          const result = await runStructuralDiff(options, oldPath, newPath);
+          if (result.error?.code === "ENOENT") {
+            response.status(501).json({ error: "Difftastic is not installed or not on PATH." });
+            return;
+          }
+          if (result.error) {
+            response.status(504).json({ error: "Structural diff timed out or failed." });
+            return;
+          }
+          response.json({ output: result.output } satisfies StructuralPayload);
+        } finally {
+          rmSync(tempDirectory, { force: true, recursive: true });
+        }
+      })
+      .catch(next);
   });
 
   app.post("/api/write", (request, response) => {
@@ -422,7 +427,7 @@ export async function startServer(
 
   return {
     url: `http://${publicHost}:${(address as AddressInfo).port}/${tokenQuery}`,
-    close: async () =>
+    close: async () => {
       await new Promise<void>((resolve, reject) => {
         if (watchTimer != null) clearInterval(watchTimer);
         for (const client of eventClients) client.end();
@@ -434,8 +439,29 @@ export async function startServer(
 
           resolve();
         });
-      }),
+      });
+      await structuralQueue;
+    },
   };
+}
+
+function runStructuralDiff(options: ServerOptions, oldPath: string, newPath: string) {
+  return new Promise<{ output: string; error: ExecFileException | null }>((resolve) => {
+    execFile(
+      options.structuralCommand ?? "difft",
+      ["--color", "never", "--display", "inline", "--", oldPath, newPath],
+      {
+        encoding: "utf8",
+        timeout: options.structuralTimeoutMs ?? 5_000,
+        maxBuffer: 512 * 1024,
+      },
+      (error, output) => {
+        // As with spawnSync, keep stdout for ordinary nonzero exit codes.
+        const exited = typeof error?.code === "number" && !error.killed;
+        resolve({ output, error: exited ? null : error });
+      },
+    );
+  });
 }
 
 function notifyClients(
