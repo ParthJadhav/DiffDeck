@@ -791,15 +791,16 @@ function getUnmergedPaths(repoRoot: string, diffArgs: readonly string[]): string
 }
 
 /**
- * Every path the index still holds as unmerged. `git diff HEAD` prints these as
- * ordinary changes, so its own output cannot tell which files are conflicted.
+ * Every path the index still holds as unmerged, or null when Git cannot say.
+ * `git diff HEAD` prints these as ordinary changes, so its own output cannot
+ * tell which files are conflicted.
  */
-function listIndexConflicts(repoRoot: string): Set<string> {
+function listIndexConflicts(repoRoot: string): Set<string> | null {
+  const output = tryGit(repoRoot, ["ls-files", "-u", "-z"]);
+  if (output == null) return null;
   // Each entry is "mode sha stage<TAB>path", once for every stage of the path.
-  const entries = tryGit(repoRoot, ["ls-files", "-u", "-z"])?.split("\0") ?? [];
-  return new Set(
-    entries.filter((entry) => entry !== "").map((entry) => entry.slice(entry.indexOf("\t") + 1)),
-  );
+  const entries = output.split("\0").filter((entry) => entry !== "");
+  return new Set(entries.map((entry) => entry.slice(entry.indexOf("\t") + 1)));
 }
 
 /** Files Git neither tracks nor ignores, within the paths the reviewer asked for. */
@@ -945,11 +946,10 @@ export function buildDiffSessionFromRawDiff(
   const currentDirectoryDisplay =
     relativeDirectory.length === 0 || relativeDirectory.startsWith("..") ? "." : relativeDirectory;
 
-  const unmergedPaths = getUnmergedPaths(repoRoot, diffArgs);
   // Marker text alone is not a conflict: a Git guide or a test fixture can contain it.
-  const indexConflicts = readsWorkingTree(diffArgs)
-    ? listIndexConflicts(repoRoot)
-    : new Set<string>();
+  const indexConflicts = readsWorkingTree(diffArgs) ? listIndexConflicts(repoRoot) : null;
+  // This diff scans the whole worktree, so skip it when the index holds no conflict.
+  const unmergedPaths = indexConflicts?.size === 0 ? [] : getUnmergedPaths(repoRoot, diffArgs);
   // Reviews of the index have no resolution to show yet, and Git already
   // prints ordinary patches when it compares the worktree with a revision.
   const comparesWithIndex = getComparison(diffArgs) === "worktree";
@@ -1011,7 +1011,7 @@ export function buildDiffSessionFromRawDiff(
         summary.isBinary = true;
       }
       const contents =
-        !binary && indexConflicts.has(mergedFileDiff.name)
+        !binary && indexConflicts?.has(mergedFileDiff.name)
           ? readWorktreeFile(repoRoot, mergedFileDiff.name)
           : null;
       if (contents != null && hasMergeConflictMarkers(contents)) {
