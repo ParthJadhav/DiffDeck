@@ -365,24 +365,19 @@ function useDiffDeckSessionModel({
     [handleTreeSelection, reviewSession, visibleFiles],
   );
 
-  const handleVisiblePathChange = useCallback(
-    (path: string) => {
-      reviewSession.setSelectedPath(path);
-    },
-    [reviewSession],
-  );
-
+  // Keep the scroller observer and memoized file cards intact when an
+  // unrelated draft changes or a background file finishes loading.
+  const {
+    setCollapsed,
+    setSelectedPath: handleVisiblePathChange,
+    setViewed: handleViewedFileChange,
+  } = reviewSession;
   const handleCollapsedFileChange = useCallback(
     (path: string, value: boolean) => {
-      reviewSession.setCollapsed(path, value);
+      setCollapsed(path, value);
       if (!value) requestPath(path);
     },
-    [requestPath, reviewSession],
-  );
-
-  const handleViewedFileChange = useCallback(
-    (path: string, value: boolean) => reviewSession.setViewed(path, value),
-    [reviewSession],
+    [requestPath, setCollapsed],
   );
 
   const handleClearAllComments = reviewSession.clearComments;

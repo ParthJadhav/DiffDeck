@@ -570,7 +570,10 @@ test("diff settings apply theme, layout, and line numbers live", async ({ diagno
 
 test("auto-collapsed large files expand on demand", async ({ diagnostics, page }) => {
   void diagnostics;
-  await page.goto("/?file=large.txt");
+  // A fresh deep link exempts its target from auto-collapse. Select the
+  // file in this review without relying on a previous page's saved state.
+  await page.getByRole("searchbox", { name: "Search files" }).fill("large.txt");
+  await page.getByRole("button", { name: /^large\.txt,/ }).click();
   const file = page.locator('[data-file-path="large.txt"]');
   await expect(file).toBeVisible();
   await expect(file.getByRole("button", { name: "Expand large.txt" })).toBeVisible();
