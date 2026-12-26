@@ -21,7 +21,6 @@ import { useWatchEvents } from "./hooks/useWatchEvents.js";
 import { useLocalStorage } from "./hooks/useLocalStorage.js";
 import { useMediaQuery } from "./hooks/useMediaQuery.js";
 import {
-  highlighterLangs,
   themeOptions,
   type DiffLayout,
   type OverflowMode,
@@ -36,6 +35,7 @@ import {
 import { buildDiffDeepLink, buildSelectedFileUrl, readDiffLocation } from "./lib/deepLink.js";
 import { getHunkNavigation, type HunkTarget } from "./lib/hunkNavigation.js";
 import { emitAppEvent, onAppEvent } from "./lib/appEvents.js";
+import { languagesToPreload } from "./lib/preloadLanguages.js";
 import { getReviewNavigation } from "./lib/reviewNavigation.js";
 import { orderDiffFiles } from "./lib/fileOrder.js";
 import { cn } from "./lib/cn.js";
@@ -73,24 +73,14 @@ export function App() {
   }
 
   return (
-    <WorkerPoolContextProvider
-      poolOptions={{ workerFactory }}
-      highlighterOptions={{
-        langs: [...highlighterLangs],
-        theme: themeOptions,
-        lineDiffType,
-      }}
-    >
-      <WorkerPoolRenderOptionsSync />
-      <DiffDeckSession
-        refresh={refresh}
-        reload={reload}
-        refreshing={refreshing}
-        revision={revision}
-        session={session}
-        setWhitespaceMode={setWhitespaceMode}
-      />
-    </WorkerPoolContextProvider>
+    <DiffDeckSession
+      refresh={refresh}
+      reload={reload}
+      refreshing={refreshing}
+      revision={revision}
+      session={session}
+      setWhitespaceMode={setWhitespaceMode}
+    />
   );
 }
 
@@ -104,7 +94,18 @@ type DiffDeckSessionProps = {
 };
 
 function DiffDeckSession(props: DiffDeckSessionProps) {
-  return <DiffDeckSessionView {...useDiffDeckSessionModel(props)} />;
+  // The pool reads its options once. Languages introduced by a refresh load on demand.
+  const [langs] = useState(() => languagesToPreload(props.session.files));
+  const model = useDiffDeckSessionModel(props);
+  return (
+    <WorkerPoolContextProvider
+      poolOptions={{ workerFactory }}
+      highlighterOptions={{ langs, theme: themeOptions, lineDiffType }}
+    >
+      <WorkerPoolRenderOptionsSync />
+      <DiffDeckSessionView {...model} />
+    </WorkerPoolContextProvider>
+  );
 }
 
 function useDiffDeckSessionModel({

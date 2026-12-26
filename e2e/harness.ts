@@ -47,14 +47,17 @@ export function createRepo(
   return { cleanup: () => rmSync(root, { force: true, recursive: true }), repo };
 }
 
-export function createConflictRepo(): FixtureRepo {
-  const fixture = createRepo({ "conflict.txt": "base\n" });
+export function createConflictRepo(
+  path = "conflict.txt",
+  contents = (side: string) => `${side}\n`,
+): FixtureRepo {
+  const fixture = createRepo({ [path]: contents("base") });
   const { repo } = fixture;
   git(repo, "checkout", "-qb", "incoming");
-  writeRepoFile(repo, "conflict.txt", "incoming\n");
+  writeRepoFile(repo, path, contents("incoming"));
   git(repo, "commit", "-aqm", "incoming");
   git(repo, "checkout", "-q", "main");
-  writeRepoFile(repo, "conflict.txt", "current\n");
+  writeRepoFile(repo, path, contents("current"));
   git(repo, "commit", "-aqm", "current");
   try {
     git(repo, "merge", "incoming");
