@@ -10,6 +10,7 @@ import { buildCacheKey } from "./cacheKey.js";
 import type { DiffSource } from "./diffSource.js";
 import {
   isDiffWhitespaceMode,
+  reviewPacketFilename,
   type ImageSidePayload,
   type SessionPayload,
   type SnapshotEvent,
@@ -169,9 +170,8 @@ export async function startServer(
     }
     try {
       const packet = JSON.parse(request.body.packet) as { repository?: { snapshotId?: string } };
-      const snapshot = packet.repository?.snapshotId?.replace(/[^a-z0-9_-]/gi, "").slice(-16);
       response
-        .attachment(`diffdeck-review-${snapshot || "packet"}.json`)
+        .attachment(reviewPacketFilename(packet.repository?.snapshotId))
         .type("application/json")
         .send(`${JSON.stringify(packet, null, 2)}\n`);
     } catch {
