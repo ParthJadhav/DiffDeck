@@ -7,7 +7,7 @@ import { keepUnchangedDiffs } from "../lib/unchangedDiffs.js";
 export interface UseFileDiffResult {
   fileDiffs: Record<string, FileDiffMetadata>;
   fileDiffErrors: Record<string, string>;
-  requestPath: (path: string) => void;
+  requestPath: (path: string, priority?: "selected") => void;
   reset: (session: SessionPayload) => void;
   retryPath: (path: string) => void;
 }
@@ -24,16 +24,19 @@ export function useFileDiff(): UseFileDiffResult {
   const [fileDiffErrors, setFileDiffErrors] = useState<Record<string, string>>({});
   const inflightRef = useRef<Set<string>>(new Set());
   const loadedRef = useRef<Map<string, FileDiffMetadata>>(new Map());
-  const queueRef = useRef<string[]>([]);
-  const queuedSetRef = useRef<Set<string>>(new Set());
+  // Keep background requests in insertion order. A jump promotes just the
+  // latest selection, even if that path was already queued by the scroller.
+  const queueRef = useRef(new Set<string>());
+  const selectedRef = useRef<string | null>(null);
   const generationRef = useRef(0);
   const controllersRef = useRef<Map<string, AbortController>>(new Map());
 
   const dispatchNext = useCallback(() => {
-    while (inflightRef.current.size < MAX_INFLIGHT && queueRef.current.length > 0) {
-      const path = queueRef.current.shift();
+    while (inflightRef.current.size < MAX_INFLIGHT && queueRef.current.size > 0) {
+      const path = selectedRef.current ?? queueRef.current.values().next().value;
+      selectedRef.current = null;
       if (path == null) return;
-      queuedSetRef.current.delete(path);
+      queueRef.current.delete(path);
       if (loadedRef.current.has(path) || inflightRef.current.has(path)) continue;
       inflightRef.current.add(path);
       const controller = new AbortController();
@@ -60,20 +63,22 @@ export function useFileDiff(): UseFileDiffResult {
           }));
         })
         .finally(() => {
+          // A reset may already have started a new request for this path.
+          if (generationRef.current !== generation) return;
           controllersRef.current.delete(path);
           inflightRef.current.delete(path);
-          if (generationRef.current === generation) dispatchNext();
+          dispatchNext();
         });
     }
   }, []);
 
   const requestPath = useCallback(
-    (path: string) => {
+    (path: string, priority?: "selected") => {
       if (path == null) return;
-      if (loadedRef.current.has(path) || inflightRef.current.has(path)) return;
-      if (queuedSetRef.current.has(path)) return;
-      queuedSetRef.current.add(path);
-      queueRef.current.push(path);
+      const pending = !loadedRef.current.has(path) && !inflightRef.current.has(path);
+      if (priority === "selected") selectedRef.current = pending ? path : null;
+      if (!pending) return;
+      queueRef.current.add(path);
       dispatchNext();
     },
     [dispatchNext],
@@ -85,8 +90,8 @@ export function useFileDiff(): UseFileDiffResult {
     controllersRef.current.clear();
     inflightRef.current.clear();
     loadedRef.current = keepUnchangedDiffs(loadedRef.current, session);
-    queueRef.current = [];
-    queuedSetRef.current.clear();
+    queueRef.current.clear();
+    selectedRef.current = null;
     setFileDiffs(Object.fromEntries(loadedRef.current));
     setFileDiffErrors({});
   }, []);
@@ -99,7 +104,7 @@ export function useFileDiff(): UseFileDiffResult {
         const { [path]: _removed, ...rest } = current;
         return rest;
       });
-      requestPath(path);
+      requestPath(path, "selected");
     },
     [requestPath],
   );
