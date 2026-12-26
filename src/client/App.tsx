@@ -260,7 +260,7 @@ function useDiffDeckSessionModel({
     // selection is renormalized; requesting its diff would 404.
     if (selectedFile == null) return;
     if (!hasTextDiff(selectedFile)) return;
-    requestPath(selectedPath);
+    requestPath(selectedPath, "selected");
   }, [requestPath, selectedPath, sessionFilesByPath]);
 
   useEffect(() => {
@@ -332,7 +332,8 @@ function useDiffDeckSessionModel({
       reviewSession.setSelectedPath(path);
       if (path != null) setScrollSignal((current) => current + 1);
       const selectedFile = path == null ? null : sessionFilesByPath.get(path);
-      if (path != null && (selectedFile == null || hasTextDiff(selectedFile))) requestPath(path);
+      if (path != null && (selectedFile == null || hasTextDiff(selectedFile)))
+        requestPath(path, "selected");
     },
     [requestPath, reviewSession, selectedPath, sessionFilesByPath],
   );

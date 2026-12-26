@@ -561,3 +561,57 @@ test("a commit range opens with the author's commit messages one tab away", asyn
     fixture.cleanup();
   }
 });
+
+test("the most recent file selection gets the next free download slot", async ({
+  diagnostics,
+  page,
+}) => {
+  void diagnostics;
+  const paths = Array.from(
+    { length: 100 },
+    (_, index) => `item-${String(index).padStart(2, "0")}.txt`,
+  );
+  const fixture = createRepo(
+    Object.fromEntries(paths.map((path) => [path, "before\n"])),
+    Object.fromEntries(paths.map((path) => [path, `edited ${path}\n`])),
+  );
+  const server = await launchDiffdeck(fixture.repo);
+  const requested: (string | null)[] = [];
+  let releaseOne!: () => void;
+  const first = new Promise<void>((resolve) => {
+    releaseOne = resolve;
+  });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/file-diff?*", async (route) => {
+    requested.push(new URL(route.request().url()).searchParams.get("path"));
+    await (requested.length === 1 ? first : gate);
+    await route.continue();
+  });
+  try {
+    await page.goto(`${server.baseURL}/`);
+    await expect.poll(() => requested.length).toBe(8);
+    const search = page.getByRole("searchbox", { name: "Search files" });
+    for (const path of ["item-90.txt", "item-75.txt", "item-90.txt"]) {
+      await search.fill(path);
+      await search.press("Enter");
+      await expect(
+        page.locator(`[data-file-path="${path}"][aria-current="location"]`),
+      ).toBeVisible();
+    }
+    expect(requested).toHaveLength(8);
+    releaseOne();
+    await expect.poll(() => requested[8]).toBe("item-90.txt");
+    release();
+    await expect(page.getByText("edited item-90.txt", { exact: true })).toBeVisible();
+    expect(requested.filter((path) => path === "item-90.txt")).toHaveLength(1);
+  } finally {
+    releaseOne();
+    release();
+    await page.goto("about:blank");
+    await server.stop();
+    fixture.cleanup();
+  }
+});
