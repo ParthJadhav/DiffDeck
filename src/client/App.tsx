@@ -323,24 +323,25 @@ function useDiffDeckSessionModel({
     [selectedPath],
   );
 
+  const { setSelectedPath, setFilters } = reviewSession;
   const handleTreeSelection = useCallback(
     (path: string | null) => {
       if (path !== selectedPath) {
         setSelectedLocation(null);
         window.history.pushState(null, "", buildSelectedFileUrl(window.location.href, path));
       }
-      reviewSession.setSelectedPath(path);
+      setSelectedPath(path);
       if (path != null) setScrollSignal((current) => current + 1);
       const selectedFile = path == null ? null : sessionFilesByPath.get(path);
       if (path != null && (selectedFile == null || hasTextDiff(selectedFile))) requestPath(path);
     },
-    [requestPath, reviewSession, selectedPath, sessionFilesByPath],
+    [requestPath, setSelectedPath, selectedPath, sessionFilesByPath],
   );
 
   const handleJumpToComment = useCallback(
     (comment: CommentExportRecord) => {
       if (!visibleFiles.some((file) => file.path === comment.filePath)) {
-        reviewSession.setFilters({ ...emptyReviewFilters });
+        setFilters({ ...emptyReviewFilters });
         toast.info("Cleared review filters to show this note");
       }
       handleTreeSelection(comment.filePath);
@@ -362,7 +363,7 @@ function useDiffDeckSessionModel({
         scope: scope === "line" && status === "open" ? "line" : "file",
       });
     },
-    [handleTreeSelection, reviewSession, visibleFiles],
+    [handleTreeSelection, setFilters, visibleFiles],
   );
 
   const handleVisiblePathChange = useCallback(
@@ -663,7 +664,7 @@ function DiffDeckSessionView({
             onRemoveStatus={reviewSession.removeCommentsByStatus}
           />
         }
-        onDelete={(comment) => reviewSession.deleteComment(comment.id)}
+        onDelete={reviewSession.deleteComment}
         onJump={handleJumpToComment}
         onUpdate={reviewSession.updateComment}
       />

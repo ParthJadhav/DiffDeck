@@ -152,7 +152,12 @@ test("notes get their own tab, grouped by file, and rows show note counts", asyn
   const search = page.getByRole("searchbox", { name: "Search notes by text or file path" });
   await search.fill("naming");
   await group.getByRole("button", { name: "Edit note in src/app.ts" }).click();
-  await group.getByRole("textbox", { name: "Edit note for src/app.ts" }).fill("Check casing");
+  const draft = group.getByRole("textbox", { name: "Edit note for src/app.ts" });
+  await draft.fill("Check casing");
+  await search.fill("different note");
+  await expect(draft).toHaveCount(0);
+  await search.fill("naming");
+  await expect(draft).toHaveValue("Check casing");
   await group.getByRole("button", { name: "Save", exact: true }).click();
   await expect(search).toBeFocused();
   await expect(page.getByText("No matching notes.")).toBeVisible();
