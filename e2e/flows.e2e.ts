@@ -636,7 +636,12 @@ test("heavy diffs fall back to lightweight rendering", async ({ diagnostics, pag
   // Files this large start auto-collapsed; the lightweight renderer appears
   // once the reviewer expands the card.
   await heavyFile.getByRole("button", { name: "Expand heavy/big-module.ts" }).click();
-  await expect(page.getByLabel(/diff rows \(lightweight rendering\)/)).toBeVisible();
+  const rows = page.getByLabel(/diff rows \(lightweight rendering\)/);
+  await expect(rows).toBeVisible();
+  await expect(rows.locator('[data-line="1"]')).toContainText("export const v0 = 0;");
+  await rows.evaluate((node) => node.scrollIntoView({ block: "end" }));
+  await expect(rows.locator('[data-line="2500"]')).toContainText("export const v2499 = 2499;");
+  await expect(rows.locator('[data-line="1"]')).toHaveCount(0);
 });
 
 test("editor opens from the file menu and the o shortcut", async ({ diagnostics, page }) => {

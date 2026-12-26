@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { cleanLastNewline } from "@pierre/diffs";
+import { buildHeavyRows, type Row } from "../../lib/heavyRows.js";
 import type { FileDiffMetadata } from "@pierre/diffs/react";
 import { LoaderCircle } from "lucide-react";
 import { onAppEvent, type LineLocation } from "../../lib/appEvents.js";
@@ -16,16 +16,6 @@ import { readDiffLocation } from "../../lib/deepLink.js";
 
 const ROW_HEIGHT = 20;
 const OVERSCAN = 16;
-
-type Row =
-  | { kind: "context"; text: string; oldNum: number; newNum: number }
-  | { kind: "add"; text: string; newNum: number }
-  | { kind: "delete"; text: string; oldNum: number }
-  | { kind: "gap"; label: string };
-
-// Pierre keeps the trailing line terminator; we render with `white-space: pre`
-// inside fixed-height rows so any literal newline would push content out.
-const stripNewline = (line: string | undefined) => (line == null ? "" : cleanLastNewline(line));
 
 const ROW_CLASS: Record<Row["kind"], string> = {
   context: "app-heavy-row",
@@ -40,56 +30,6 @@ const ROW_SIGIL: Record<Row["kind"], string> = {
   delete: "-",
   gap: "",
 };
-
-function buildRows(fileDiff: FileDiffMetadata): Row[] {
-  const rows: Row[] = [];
-  const { hunks, additionLines, deletionLines } = fileDiff;
-  for (let h = 0; h < hunks.length; h++) {
-    const hunk = hunks[h];
-    if (h > 0 || (hunk.collapsedBefore ?? 0) > 0) {
-      const label =
-        hunk.hunkSpecs ??
-        `@@ -${hunk.deletionStart},${hunk.deletionCount} +${hunk.additionStart},${hunk.additionCount} @@${
-          hunk.hunkContext != null ? ` ${hunk.hunkContext}` : ""
-        }`;
-      rows.push({ kind: "gap", label });
-    }
-    let oldLine = hunk.deletionStart;
-    let newLine = hunk.additionStart;
-    for (const content of hunk.hunkContent) {
-      if (content.type === "context") {
-        for (let i = 0; i < content.lines; i++) {
-          rows.push({
-            kind: "context",
-            text: stripNewline(additionLines[content.additionLineIndex + i]),
-            oldNum: oldLine + i,
-            newNum: newLine + i,
-          });
-        }
-        oldLine += content.lines;
-        newLine += content.lines;
-      } else {
-        for (let i = 0; i < content.deletions; i++) {
-          rows.push({
-            kind: "delete",
-            text: stripNewline(deletionLines[content.deletionLineIndex + i]),
-            oldNum: oldLine + i,
-          });
-        }
-        oldLine += content.deletions;
-        for (let i = 0; i < content.additions; i++) {
-          rows.push({
-            kind: "add",
-            text: stripNewline(additionLines[content.additionLineIndex + i]),
-            newNum: newLine + i,
-          });
-        }
-        newLine += content.additions;
-      }
-    }
-  }
-  return rows;
-}
 
 function findScrollParent(el: HTMLElement | null): HTMLElement | null {
   // The diff workspace nests two `overflow:auto` wrappers; only the outer one
@@ -121,10 +61,7 @@ export const HeavyFileDiff = memo(function HeavyFileDiff({
   fileDiff: FileDiffMetadata;
   header: ReactNode;
 }) {
-  // Defer row generation by one paint after expand so the header paints
-  // immediately and the user gets feedback while we walk the (potentially
-  // 24k-line) hunk tree. Always start false — initialising from `!collapsed`
-  // would render rows synchronously on mount and skip the deferral.
+  // Paint the header before indexing the hunk tree.
   const [renderRows, setRenderRows] = useState(false);
   const [pendingTarget, setPendingTarget] = useState<LineLocation | null>(null);
 
@@ -156,7 +93,7 @@ export const HeavyFileDiff = memo(function HeavyFileDiff({
     return () => cancelAnimationFrame(raf);
   }, [collapsed]);
 
-  const rows = useMemo(() => (renderRows ? buildRows(fileDiff) : []), [renderRows, fileDiff]);
+  const rows = useMemo(() => buildHeavyRows(renderRows ? fileDiff : null), [renderRows, fileDiff]);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [range, setRange] = useState({ start: 0, end: 0 });
@@ -166,12 +103,7 @@ export const HeavyFileDiff = memo(function HeavyFileDiff({
 
   useLayoutEffect(() => {
     if (pendingTarget == null || rows.length === 0) return;
-    const index = rows.findIndex((row) => {
-      if (pendingTarget.side === "additions") {
-        return (row.kind === "add" || row.kind === "context") && row.newNum === pendingTarget.line;
-      }
-      return (row.kind === "delete" || row.kind === "context") && row.oldNum === pendingTarget.line;
-    });
+    const index = rows.indexOfLine(pendingTarget);
     const node = containerRef.current;
     const scroller = findScrollParent(node);
     if (index < 0 || node == null || scroller == null) return;
