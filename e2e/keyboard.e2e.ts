@@ -261,3 +261,42 @@ test("the accessible patch composer keeps typing and hands the keyboard back on 
     page.getByRole("main").getByText("saved linear note", { exact: true }),
   ).toBeVisible();
 });
+
+test("a pending line jump waits for the shadow DOM to change before rescanning", async ({
+  diagnostics,
+  page,
+}) => {
+  void diagnostics;
+  const card = page.locator('[data-file-path="src/app.ts"]');
+  await expect(
+    card.locator('diffs-container [data-line-type="change-addition"]').first(),
+  ).toBeVisible();
+  // Simulate a late render in a stable shadow root. Count full scans instead
+  // of relying on wall-clock performance in CI.
+  const scans = await card.evaluate(async (node) => {
+    const root = node.querySelector("diffs-container")!.shadowRoot!;
+    const original = root.querySelectorAll;
+    let count = 0;
+    root.querySelectorAll = new Proxy(original, {
+      apply(method, receiver, args) {
+        if (args[0] === "*") count++;
+        return Reflect.apply(method, receiver, args);
+      },
+    });
+    window.dispatchEvent(
+      new CustomEvent("diffdeck:navigate-line", {
+        detail: { path: "src/app.ts", side: "additions", line: 999 },
+      }),
+    );
+    await new Promise(requestAnimationFrame);
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    root.querySelectorAll = original;
+    const target = document.createElement("div");
+    target.dataset.line = "999";
+    target.dataset.lineType = "change-addition";
+    root.append(target);
+    return count;
+  });
+  await expect.poll(() => deepActiveElement(page)).toMatchObject({ ariaLabel: "Added line 999" });
+  expect(scans).toBeLessThan(8);
+});
