@@ -6,14 +6,15 @@ import { expect, openLineComposer, test } from "./test.js";
 // keyboard back (Escape) or finish (Cmd/Ctrl+Enter).
 
 test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => {
-    if (sessionStorage.getItem("diffdeck-e2e-initialized") === "true") return;
-    localStorage.clear();
-    sessionStorage.setItem("diffdeck-e2e-initialized", "true");
-  });
   await page.goto("/?file=src%2Fapp.ts");
+  // The selected card can still be a loading placeholder. Start keyboard
+  // gestures on the rendered patch, without waiting between c and typing.
   await expect(
-    page.locator('[data-file-path="src/app.ts"][aria-current="location"]'),
+    page
+      .locator(
+        '[data-file-path="src/app.ts"][aria-current="location"] diffs-container [data-line-type="change-addition"]',
+      )
+      .first(),
   ).toBeVisible();
 });
 
@@ -96,7 +97,7 @@ test("Escape leaves the composer with the draft intact and shortcuts resume", as
   await expect(composer).toBeVisible();
   await expect(composer).toHaveValue("keep this draft");
   await expect(composer).not.toBeFocused();
-  expect((await deepActiveElement(page))?.commentId).not.toBeNull();
+  expect((await deepActiveElement(page))?.commentId).toBeTruthy();
 
   await page.keyboard.press("s");
   const settings = page.getByRole("dialog", { name: "Diff settings" });
@@ -117,7 +118,7 @@ test("Cmd/Ctrl+Enter submits the composer and focus stays on the saved note", as
   await expect(composer).toBeHidden();
   const file = page.locator('[data-file-path="src/app.ts"]');
   await expect(file.getByText("submitted with the chord", { exact: true })).toBeVisible();
-  expect((await deepActiveElement(page))?.commentId).not.toBeNull();
+  expect((await deepActiveElement(page))?.commentId).toBeTruthy();
 
   await file.getByRole("button", { name: "Edit comment" }).click();
   const editor = file.getByRole("textbox", { name: /^Comment on / });
@@ -136,9 +137,13 @@ test("cancelling a new composer keeps focus in the workspace", async ({ diagnost
   await page.keyboard.press("c");
   const composer = page.getByRole("textbox", { name: /^Comment on / });
   await expect(composer).toBeFocused();
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page
+    .locator("[data-comment-id]")
+    .filter({ has: composer })
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
   await expect(composer).toBeHidden();
-  await expect.poll(async () => (await deepActiveElement(page))?.tag).not.toBe("body");
+  await expect(page.getByRole("main", { name: "Diff review workspace" })).toBeFocused();
 });
 
 test("shortcuts stay quiet behind a modal dialog and inside popovers", async ({
@@ -176,7 +181,9 @@ test("holding a toggle key fires it once; composition keys are never shortcuts",
   void diagnostics;
   const file = page.locator('[data-file-path="src/app.ts"]');
   await page.keyboard.down("v");
-  await page.waitForTimeout(600);
+  // Playwright does not generate OS autorepeat while a key is held.
+  // A second down without an up dispatches keydown with repeat=true.
+  await page.keyboard.down("v");
   await page.keyboard.up("v");
   await expect(file.getByRole("button", { name: "Mark src/app.ts unviewed" })).toHaveAttribute(
     "aria-pressed",
@@ -223,7 +230,7 @@ test("file-level and review-note editors honour the chord, Escape, and caret pla
   await expect(editor).toHaveValue("file note jk more");
   await page.keyboard.press("Escape");
   await expect(editor).toBeHidden();
-  expect((await deepActiveElement(page))?.noteId).not.toBeNull();
+  expect((await deepActiveElement(page))?.noteId).toBeTruthy();
 
   await page.getByRole("button", { name: "Edit note in src/app.ts" }).click();
   await page.keyboard.type("!");

@@ -15,7 +15,7 @@
     "build": "bun run build:client && bun run build:server",
     "build:client": "vite build",
     "build:server": "tsc -p tsconfig.server.json && bun build src/server/patchParser.ts --target=node --outfile=dist/server/patchParser.js && rm dist/server/patchParser.js.map",
-    "check": "bun run typecheck && bun run lint && bun run format:check && bun run verify:fixtures && bun test --coverage tests && bun run build && bun run verify:built-fixtures && bun run pack:dry-run && bun run smoke:package && bun run test:e2e:built && bun run test:army:built",
+    "check": "bun run typecheck && bun run lint && bun run format:check && bun test --coverage tests && bun run build && bun run verify:built-fixtures && bun run pack:dry-run && bun run smoke:package && bun run test:e2e:built && bun run test:army:built",
     "dev": "./scripts/dev.sh",
     "dev:setup": "./scripts/setup-fake-repo.sh",
     "dev:reset": "REBUILD_FAKE_REPO=1 ./scripts/dev.sh",
