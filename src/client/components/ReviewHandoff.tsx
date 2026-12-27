@@ -207,27 +207,25 @@ export function PacketPreview({
           <span className="min-w-0 flex-1">Preview exact packet</span>
         </summary>
         <div className="border-t border-border p-1.5">
-          <div className="mb-1.5 grid grid-cols-2 gap-1 rounded-md bg-muted p-0.5 text-[10.5px]">
-            <Button
+          <div className="app-segmented mb-1.5 grid grid-cols-2 rounded-md p-0.5 text-[11px] font-medium">
+            <button
+              type="button"
               aria-pressed={previewFormat === "markdown"}
-              className="h-7 text-[10.5px]"
+              className="app-segmented-item flex h-6 items-center justify-center gap-1.5 rounded px-2 [&_svg]:size-3.5"
               onClick={() => setPreviewFormat("markdown")}
-              size="xs"
-              variant={previewFormat === "markdown" ? "secondary" : "ghost"}
             >
               <FileText aria-hidden="true" />
               Markdown
-            </Button>
-            <Button
+            </button>
+            <button
+              type="button"
               aria-pressed={previewFormat === "json"}
-              className="h-7 text-[10.5px]"
+              className="app-segmented-item flex h-6 items-center justify-center gap-1.5 rounded px-2 [&_svg]:size-3.5"
               onClick={() => setPreviewFormat("json")}
-              size="xs"
-              variant={previewFormat === "json" ? "secondary" : "ghost"}
             >
               <Braces aria-hidden="true" />
               JSON
-            </Button>
+            </button>
           </div>
           <pre
             aria-label={`Exact ${previewFormat} review packet`}

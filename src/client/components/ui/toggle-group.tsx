@@ -46,7 +46,7 @@ export function ToggleGroupItem({
       aria-pressed={pressed}
       className={cn(
         "h-9 min-w-0 justify-center rounded-md px-2 text-[11.5px] shadow-none",
-        pressed && "bg-card text-foreground shadow-sm hover:bg-card",
+        pressed && "bg-segment text-foreground shadow-sm hover:bg-segment",
         className,
       )}
       {...props}

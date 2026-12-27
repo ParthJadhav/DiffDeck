@@ -437,7 +437,7 @@ function FileRowView({
         aria-pressed={viewed}
         title={viewed ? "Viewed — click to unmark (V)" : "Mark viewed (V)"}
         onClick={() => onViewedChange(file.path, !viewed)}
-        className="app-file-viewed"
+        className="app-viewed-mark app-file-viewed"
       >
         {viewed ? <Check aria-hidden="true" strokeWidth={3} /> : null}
       </button>

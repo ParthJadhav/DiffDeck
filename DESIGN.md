@@ -65,6 +65,7 @@ letters, plus/minus signs, and accessible announcements duplicate every color me
 | Background | `0.987 0.001 286.378` | `0.166 0.006 264.385` | App canvas |
 | Foreground | `0.164 0.006 285.677` | `0.969 0.005 264.52` | Primary text |
 | Muted foreground | `0.481 0.012 285.928` | `0.824 0.009 264.515` | Secondary text |
+| Selected segment | `0.991 0.001 286.376` | `0.32 0.012 264.39` | Pressed option, lighter than its track |
 | Border | `0.903 0.005 286.3` | `0.275 0.01 264.403` | Structural separation |
 | Info | `0.548 0.131 245.136` | `0.74 0.117 240.131` | Selection/current state |
 | Destructive | `0.56 0.208 25.326` | `0.56 0.198 25.515` | Irreversible action/error |
@@ -153,7 +154,7 @@ types character by character into every text surface and asserts nothing else mo
 | --- | --- | --- |
 | App/session load | `Loading diff session…` | Stable shell space |
 | Empty Git diff | `Nothing to diff` + explanation | Refresh or change Git arguments externally |
-| Filters empty | `No files match` | Clear/adjust active filters |
+| Filters empty | `No files match` in the list, `Every file is hidden` in the workspace | Clear/adjust active filters |
 | File fetch fails | `Could not load this file` + server reason | Retry file |
 | Heavy patch | Honest row cap/collapsed explanation | Expand or use bounded view |
 | Binary/conflict | Name unsupported representation | Use image/conflict state or editor |
