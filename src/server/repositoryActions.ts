@@ -302,7 +302,9 @@ function selectHunkPatch(
       : parsePatch(getFileDiff(session.repoRoot, session.diffArgs, paths, whitespaceMode));
   const target = displayed.hunks[hunkIndex];
   if (target == null) return null;
-  const header = reverse ? contentOnlyHeader(exact.header) : exact.header;
+  const header = reverse
+    ? contentOnlyHeader(exact.header)
+    : exact.header.filter((line) => !/^(?:old|new) mode /.test(line));
   if (displayed === exact) return `${[...header, ...target.lines].join("\n")}\n`;
   const overlaps = (a: ParsedPatch["hunks"][number], b: ParsedPatch["hunks"][number]) =>
     a.oldStart < b.oldEnd && b.oldStart < a.oldEnd;

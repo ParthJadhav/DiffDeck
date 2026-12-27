@@ -1372,6 +1372,35 @@ describe("git diff source", () => {
     });
   }
 
+  test("leaves the executable change unstaged until the whole file is staged", async () => {
+    const repo = createMultiHunkRepo();
+    chmodSync(join(repo, "many.txt"), 0o755);
+    const source = gitSource(repo);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+    const stage = { action: "stage", path: "many.txt" };
+    const modeChange = "old mode 100644\nnew mode 100755\n";
+
+    const hunk = await postWrite(server, source, { ...stage, hunkIndex: 0 });
+    expect(hunk.status).toBe(200);
+    const staged = runGit(repo, ["diff", "--cached"]);
+    expect(staged).toContain("+changed near start");
+    expect(staged).not.toContain("changed near end");
+    expect(staged).not.toContain(modeChange);
+    const remaining = runGit(repo, ["diff"]);
+    expect(remaining).toContain(modeChange);
+    expect(remaining).toContain("+changed near end");
+    expect(remaining).not.toContain("changed near start");
+
+    const file = await postWrite(server, source, stage);
+    expect(file.status).toBe(200);
+    const full = runGit(repo, ["diff", "--cached"]);
+    expect(full).toContain(modeChange);
+    expect(full).toContain("+changed near start");
+    expect(full).toContain("+changed near end");
+    expect(runGit(repo, ["diff"])).toBe("");
+  });
+
   for (const [name, diffArgs, action] of [
     ["unstages", ["--cached"], "unstage"],
     ["reverts", [], "revert"],
