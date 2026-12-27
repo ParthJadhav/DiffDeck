@@ -396,8 +396,12 @@ test("staged image additions and deletions request only the side present in the 
   });
   try {
     await page.goto(`${server.baseURL}/`);
-    await expect(page.getByText("No before image")).toBeVisible();
-    await expect(page.getByText("No after image")).toBeVisible();
+    const added = page.getByRole("region", { name: "Image diff for new.svg" });
+    const deleted = page.getByRole("region", { name: "Image diff for old.svg" });
+    await expect(added.getByRole("img", { name: "After version" })).toBeVisible();
+    await expect(deleted.getByRole("img", { name: "Before version" })).toBeVisible();
+    await expect(added.getByRole("figure")).toHaveCount(1);
+    await expect(deleted.getByRole("figure")).toHaveCount(1);
     expect(requests.toSorted()).toEqual(["new.svg:new", "old.svg:old"]);
   } finally {
     await page.goto("about:blank");

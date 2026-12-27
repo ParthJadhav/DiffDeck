@@ -6,19 +6,7 @@ import { api, ApiError } from "../../lib/api.js";
 type Mode = "side-by-side" | "overlay" | "swipe";
 type ImageSide = ImageSidePayload;
 
-<<<<<<< HEAD
 export function ImageDiff({ path, gitStatus }: Pick<DiffFileSummary, "path" | "gitStatus">) {
-||||||| 9004741
-export function ImageDiff({ path }: { path: string }) {
-=======
-export function ImageDiff({
-  gitStatus,
-  path,
-}: {
-  gitStatus: DiffFileSummary["gitStatus"];
-  path: string;
-}) {
->>>>>>> efa33794bdb657135e5ea04a411d34ef5db59c5b
   const [mode, setMode] = useState<Mode>("side-by-side");
   const [swipe, setSwipe] = useState(50);
   const [sides, setSides] = useState<{ old: ImageSide | null; new: ImageSide | null } | null>(null);
