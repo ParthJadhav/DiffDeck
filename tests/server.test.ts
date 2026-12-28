@@ -1022,27 +1022,8 @@ describe("server capabilities", () => {
   }
 
   for (const override of ["-pU3", "-U+3", "--unified=+3", "-U 3", "--unified= 3"]) {
-    test(`keeps ordinary apply checks when ${override} overrides -U0`, async () => {
-      const repo = createMultiHunkRepo();
-      const source = gitSource(repo, ["-U0", override]);
-      const server = await startServer(source, 0, "127.0.0.1", { write: true });
-      servers.push(server);
-
-      const trace = join(repo, ".git", "apply.trace");
-      const previous = process.env.GIT_TRACE;
-      process.env.GIT_TRACE = trace;
-      try {
-        const result = await postWrite(server, source, {
-          action: "stage",
-          hunkIndex: 1,
-          path: "many.txt",
-        });
-        expect(result.status).toBe(200);
-      } finally {
-        if (previous == null) delete process.env.GIT_TRACE;
-        else process.env.GIT_TRACE = previous;
-      }
-      expect(readFileSync(trace, "utf8")).toContain("git apply --cached");
+    test(`stages an offset hunk when ${override} overrides -U0`, async () => {
+      await stageOffsetHunk(["-U0", override]);
     });
   }
 
