@@ -241,10 +241,18 @@ test("comment lifecycle: edit, persist, delete, packet actions, clear all", asyn
     .getByRole("textbox", { name: "File-level note for src/app.ts" })
     .fill("Sweep the whole module");
   await page.getByRole("button", { name: "Add note" }).click();
+  const draft = await openLineComposer(file);
+  await draft.fill("Keep this unfinished comment");
   await page.getByRole("tab", { name: /^Notes/ }).click();
   await page.getByRole("button", { name: "Clear 1 note" }).click();
   await page.getByRole("button", { name: "Confirm clear 1 note" }).click();
   await expect(page.getByRole("button", { name: /^Copy \d+ note/ })).toBeHidden();
+  await expect(draft).toHaveValue("Keep this unfinished comment");
+  await page.reload();
+  await expect(draft).toHaveValue("Keep this unfinished comment");
+  await file.getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(file.getByText("Keep this unfinished comment", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy 1 note for agent" })).toBeVisible();
 });
 
 test("a note label survives edit, cancel, reload, Notes and both handoff formats", async ({
