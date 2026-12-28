@@ -443,16 +443,7 @@ function selectHunkPatch(
   if (target == null) return null;
   const header = reverse
     ? contentOnlyHeader(exact.header)
-<<<<<<< HEAD
     : exact.header.filter((line) => !/^(?:old|new) mode /.test(line));
-  if (displayed === exact) return `${[...header, ...target.lines].join("\n")}\n`;
-||||||| 8807b20
-  const header = reverse ? contentOnlyHeader(exact.header) : exact.header;
-  if (displayed === exact) return `${[...header, ...target.lines].join("\n")}\n`;
-=======
-    : zeroContext
-      ? exact.header.filter((line) => !/^(?:old|new) mode /.test(line))
-      : exact.header;
   const patchOf = (hunks: ParsedPatch["hunks"]) =>
     Buffer.from(`${[...header, ...hunks.flatMap((hunk) => hunk.lines)].join("\n")}\n`, "latin1");
   if (zeroContext) {
@@ -476,7 +467,6 @@ function selectHunkPatch(
     return patchOf([target]);
   }
   if (displayed === exact) return patchOf([target]);
->>>>>>> 938642a15288a47e5d17d53af35e494bd100f45b
   const overlaps = (a: ParsedPatch["hunks"][number], b: ParsedPatch["hunks"][number]) =>
     a.oldStart < b.oldEnd && b.oldStart < a.oldEnd;
   const hunks = exact.hunks.filter((hunk) => overlaps(hunk, target));
