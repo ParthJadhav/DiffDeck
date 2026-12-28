@@ -1,8 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import type { FileDiffMetadata } from "@pierre/diffs";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { useReviewSession } from "../src/client/hooks/useReviewSession.js";
 import {
   createReviewSession,
   createReviewSessionIdentity,
@@ -13,12 +10,12 @@ import {
   editInlineDrafts,
   reconcileCommentAnchors,
   reconcileReviewSession,
+  removeReviewComments,
   saveReviewComment,
   serializeReviewSession,
   updateReviewComment,
   type ReviewAnnotation,
   type ReviewSessionSnapshot,
-  type ReviewSessionState,
 } from "../src/client/lib/reviewSession.js";
 
 const first: ReviewSessionSnapshot = {
@@ -234,33 +231,32 @@ describe("ReviewSession", () => {
       lineNumber: 2,
       metadata: { id: "new", body: "Still writing", kind: "comment-form", intent: "nit" },
     };
-    let cleared!: ReviewSessionState;
-    function Review() {
-      const session = useReviewSession(first, [], {});
-      if (!session.state.viewedPaths.length) {
-        session.setViewed("src/a.ts", true);
-        session.setFileCommentDraft("src/b.ts", { body: "File draft" });
-        for (const { path } of first.files) {
-          session.saveComment(comment(path));
-          session.updateAnnotations(path, () => [
-            {
-              side: "additions",
-              lineNumber: 1,
-              metadata: { id: path, body: "Editing", kind: "comment-form", editing: true },
-            },
-            ...(path === "src/a.ts" ? [draft] : []),
-          ]);
-        }
-        session.clearComments();
-      } else {
-        cleared = session.state;
-      }
-      return null;
-    }
-    renderToStaticMarkup(createElement(Review));
+    const editing = (id: string): ReviewAnnotation => ({
+      side: "additions",
+      lineNumber: 1,
+      metadata: { id, body: "Editing", kind: "comment-form", editing: true },
+    });
+    const state = createReviewSession(first);
+    state.viewedPaths = ["src/a.ts"];
+    state.fileCommentDrafts = { "src/b.ts": { body: "File draft" } };
+    state.commentExports = [comment("src/a.ts"), comment("src/b.ts")];
+    state.inlineDrafts = {
+      "src/a.ts": [editing("src/a.ts"), draft],
+      "src/b.ts": [editing("src/b.ts")],
+    };
+
+    const oneRemoved = removeReviewComments(state, new Set(["src/a.ts"]));
+    expect(oneRemoved.commentExports).toEqual([comment("src/b.ts")]);
+    expect(oneRemoved.inlineDrafts).toEqual({
+      "src/a.ts": [draft],
+      "src/b.ts": [editing("src/b.ts")],
+    });
+
+    const cleared = removeReviewComments(state, new Set(["src/a.ts", "src/b.ts"]));
     expect(cleared.commentExports).toEqual([]);
     expect(cleared.inlineDrafts).toEqual({ "src/a.ts": [draft] });
     expect(cleared.fileCommentDrafts).toEqual({ "src/b.ts": { body: "File draft" } });
+    expect(cleared.viewedPaths).toEqual(["src/a.ts"]);
     expect(parseReviewSession(serializeReviewSession(cleared), first)).toEqual(cleared);
   });
 
