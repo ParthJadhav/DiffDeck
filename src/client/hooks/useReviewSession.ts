@@ -30,6 +30,8 @@ import type { ReviewFilters } from "../lib/fileFilters.js";
 
 export interface UseReviewSessionResult {
   state: ReviewSessionState;
+  /** The latest save did not reach browser storage; the review is only in memory. */
+  saveFailed: boolean;
   annotationsByFile: Record<string, ReviewAnnotation[]>;
   collapsedPaths: ReadonlySet<string>;
   viewedPaths: ReadonlySet<string>;
@@ -75,6 +77,7 @@ export function useReviewSession(
   const [state, setState] = useState<ReviewSessionState>(() =>
     readStoredSession(identity, snapshot, autoCollapsedPaths, preferredSelectedPath),
   );
+  const [saveFailed, setSaveFailed] = useState(() => false);
   // What this tab last read from or wrote to storage; saves add only later changes.
   const savedRef = useRef(state);
 
@@ -99,8 +102,10 @@ export function useReviewSession(
       const next = mergeReviewSession(stored, savedRef.current, state, snapshotRef.current);
       window.localStorage.setItem(identity, serializeReviewSession(next));
       savedRef.current = state;
+      setSaveFailed(false);
     } catch {
       // Review state remains usable in memory if storage is unavailable or full.
+      setSaveFailed(true);
     }
   }, [identity, state]);
 
@@ -257,6 +262,7 @@ export function useReviewSession(
   );
   return {
     state,
+    saveFailed,
     annotationsByFile,
     collapsedPaths,
     viewedPaths,

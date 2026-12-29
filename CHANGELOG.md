@@ -4,6 +4,12 @@ All notable changes to DiffDeck. Versions follow [Semantic Versioning](https://s
 
 ## [Unreleased]
 
+### Added
+
+- **A warning when the browser cannot save your review.** With storage full or disabled, notes used
+  to disappear with the tab and nothing said so. The warning stays until a save succeeds and offers
+  the JSON download, so you can keep your notes before closing the tab.
+
 ### Fixed
 
 - **Structural diffs compare complete files.** Staged, `HEAD` and commit reviews gave Difftastic only
