@@ -112,6 +112,26 @@ describe("buildDiffSession", () => {
     expect(session.fileDiffs.get(weirdPath)?.name).toBe(weirdPath);
   });
 
+  test("keeps marker-like hunk text intact and resumes path decoding at the next file", async () => {
+    const repo = await createRepoWithQuotedPathDiff("a.txt");
+    const second = "next\tfile.txt";
+    const gap = "unchanged\r\n".repeat(14);
+    writeFileSync(join(repo, "a.txt"), `-- old marker\r\n${gap}diff --git a/fake b/fake\r\n`);
+    writeFileSync(join(repo, second), "before\n");
+    runGit(repo, ["add", "."]);
+    runGit(repo, ["commit", "-qm", "two files"]);
+    writeFileSync(join(repo, "a.txt"), `++ new marker\r\n${gap}diff --cc fake\r\n`);
+    writeFileSync(join(repo, second), "after");
+    const session = buildDiffSession(repo, repo, ["HEAD"]);
+    expect(session.files.map((file) => file.path)).toEqual(["a.txt", second]);
+    const first = session.fileDiffs.get("a.txt")!;
+    expect(first.hunks).toHaveLength(2);
+    expect(first.deletionLines.join("")).toContain("-- old marker");
+    expect(first.additionLines.join("")).toContain("++ new marker");
+    expect(first.additionLines.join("")).toContain("diff --cc fake");
+    expect(session.fileDiffs.get(second)?.additionLines.join("")).toBe("after");
+  });
+
   test("normalizes mixed quoted and unquoted rename headers", async () => {
     const repo = mkdtempSync(join(tmpdir(), "diffdeck-mixed-quoted-rename-"));
     tempRepos.push(repo);
