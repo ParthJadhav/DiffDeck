@@ -325,7 +325,7 @@ export async function startServer(
       response.status(404).json({ error: "No text diff is available for structural comparison." });
       return;
     }
-    const sides = readComparisonSides(session.repoRoot, fileDiff);
+    const sides = readComparisonSides(session, fileDiff);
     if (!sides.ok) {
       response.status(422).json({ error: sides.error });
       return;

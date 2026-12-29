@@ -1766,6 +1766,73 @@ describe("server capabilities", () => {
       expect(await review.compare("long.txt")).toMatchObject({ status: 422, before: undefined });
     });
 
+    test("compares the converted text a review shows for files with a textconv driver", async () => {
+      const repo = createLongFileRepo();
+      const raw = (text: string) => text.replace(/^/gm, "xx").replace(/xx$/, "");
+      writeFileSync(join(repo, ".gitattributes"), "* diff=strip\n");
+      runGit(repo, ["config", "diff.strip.textconv", "sed 's/^xx//'"]);
+      writeFileSync(join(repo, "long.txt"), raw(base));
+      symlinkSync("xxold", join(repo, "link"));
+      runGit(repo, ["add", "."]);
+      runGit(repo, ["commit", "-qm", "converted file"]);
+      writeFileSync(join(repo, "long.txt"), raw(edited));
+      rmSync(join(repo, "link"));
+      symlinkSync("xxnew", join(repo, "link"));
+
+      // The new side is only on disk at first, then stored by Git once it is staged.
+      const unstaged = await compareIn(repo, ["HEAD"]);
+      expect(await unstaged.compare("long.txt")).toEqual(complete(base, edited));
+      expect(await unstaged.compare("link")).toEqual(complete("xxold", "xxnew"));
+      runGit(repo, ["add", "."]);
+      const staged = await compareIn(repo, ["--cached"]);
+      expect(await staged.compare("long.txt")).toEqual(complete(base, edited));
+      expect(await staged.compare("link")).toEqual(complete("xxold", "xxnew"));
+      const unconverted = await compareIn(repo, ["--cached", "--no-textconv"]);
+      expect(await unconverted.compare("long.txt")).toEqual(complete(raw(base), raw(edited)));
+
+      runGit(repo, ["config", "diff.strip.textconv", "false"]);
+      expect(await staged.compare("long.txt")).toMatchObject({ status: 422, before: undefined });
+      expect(await unstaged.compare("long.txt")).toMatchObject({ status: 422, before: undefined });
+    });
+
+    test("loads files inside a submodule from that submodule", async () => {
+      const source = createLongFileRepo();
+      mkdirSync(join(source, "src"));
+      writeFileSync(join(source, "src/gone.txt"), base);
+      runGit(source, ["add", "."]);
+      runGit(source, ["commit", "-qm", "nested file"]);
+      const repo = createLongFileRepo();
+      mkdirSync(join(repo, "lib"));
+      writeFileSync(join(repo, "lib/before.txt"), "from the main repository\n");
+      runGit(repo, ["add", "."]);
+      runGit(repo, ["commit", "-qm", "plain folder"]);
+      runGit(repo, ["rm", "-rq", "lib"]);
+      runGit(repo, ["-c", "protocol.file.allow=always", "submodule", "add", "-q", source, "lib"]);
+
+      // A file from before the folder became a submodule is still in the main repository.
+      const replaced = await compareIn(repo, ["--cached"]);
+      expect(await replaced.compare("lib/before.txt")).toEqual(
+        complete("from the main repository\n", ""),
+      );
+      runGit(repo, ["commit", "-qm", "add submodule"]);
+
+      const submodule = join(repo, "lib");
+      writeFileSync(join(submodule, "long.txt"), edited);
+      rmSync(join(submodule, "src"), { recursive: true });
+      for (const diffArgs of [[], ["HEAD"]]) {
+        const { compare } = await compareIn(repo, diffArgs);
+        expect(await compare("lib/long.txt")).toEqual(complete(base, edited));
+        expect(await compare("lib/src/gone.txt")).toEqual(complete(base, ""));
+      }
+
+      const identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
+      runGit(submodule, [...identity, "commit", "-qam", "edit"]);
+      runGit(repo, ["add", "lib"]);
+      writeFileSync(join(submodule, "long.txt"), "unstaged\n");
+      const staged = await compareIn(repo, ["--cached"]);
+      expect(await staged.compare("lib/long.txt")).toEqual(complete(base, edited));
+    });
+
     test("says when a rename changed no content", async () => {
       const repo = createLongFileRepo();
       runGit(repo, ["mv", "long.txt", "renamed.txt"]);

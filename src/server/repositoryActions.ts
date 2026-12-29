@@ -533,7 +533,10 @@ type ComparisonSides = { ok: true; before: Buffer; after: Buffer } | { ok: false
  * Both complete versions of a displayed file. Most reviews hold only the lines around
  * each change, so the versions come from the object ids Git printed for that diff.
  */
-export function readComparisonSides(repoRoot: string, fileDiff: FileDiffMetadata): ComparisonSides {
+export function readComparisonSides(
+  session: DiffSession,
+  fileDiff: FileDiffMetadata,
+): ComparisonSides {
   if (!fileDiff.isPartial) {
     return {
       ok: true,
@@ -541,13 +544,13 @@ export function readComparisonSides(repoRoot: string, fileDiff: FileDiffMetadata
       after: Buffer.from(fileDiff.additionLines.join("")),
     };
   }
-  const { name, prevName, prevObjectId, newObjectId } = fileDiff;
+  const { name, prevName, prevObjectId, newObjectId, mode, prevMode } = fileDiff;
   // Git prints no ids when only the name or the file mode changed.
   if (prevObjectId == null || newObjectId == null) {
     return { ok: false, error: "This file has no content changes to compare." };
   }
-  const before = readVersion(repoRoot, prevName ?? name, prevObjectId);
-  const after = before && readVersion(repoRoot, name, newObjectId);
+  const before = readVersion(session, prevName ?? name, prevObjectId, prevMode ?? mode);
+  const after = before && readVersion(session, name, newObjectId, mode);
   if (before == null || after == null) {
     return {
       ok: false,
@@ -558,11 +561,57 @@ export function readComparisonSides(repoRoot: string, fileDiff: FileDiffMetadata
   return { ok: true, before, after };
 }
 
-function readVersion(repoRoot: string, path: string, objectId: string): Buffer | null {
+function readVersion(
+  session: DiffSession,
+  path: string,
+  objectId: string,
+  mode: string | undefined,
+): Buffer | null {
   if (/^0+$/.test(objectId)) return Buffer.alloc(0);
+  const options = optionsOf(session.diffArgs);
+  const conversion = options.filter(
+    (option, index) => /^--(?:no-)?textconv$/.test(option) && !isOptionValue(options, index),
+  );
+  for (const folder of repositoryFolders(session.repoRoot, path)) {
+    // Git never converts links, and does not pass --no-textconv on to submodules.
+    const textconv = mode !== "120000" && (folder !== "." || conversion.at(-1) !== "--no-textconv");
+    const root = join(session.repoRoot, folder);
+    const contents = readObject(root, relative(folder, path), objectId, textconv);
+    if (contents != null) return contents;
+  }
+  return null;
+}
+
+/**
+ * Folders whose repository can hold a displayed file, innermost first. Files in a submodule
+ * are stored there, unless they date from before the folder became a submodule.
+ */
+function repositoryFolders(repoRoot: string, path: string): string[] {
+  const folders: string[] = [];
+  for (let folder = dirname(path); folder !== "."; folder = dirname(folder)) {
+    if (
+      existsSync(join(repoRoot, folder, ".git")) &&
+      resolveAuthorizedPath(repoRoot, folder) != null
+    ) {
+      folders.push(folder);
+    }
+  }
+  return [...folders, "."];
+}
+
+function readObject(
+  repoRoot: string,
+  path: string,
+  objectId: string,
+  textconv: boolean,
+): Buffer | null {
   const git = (args: string[], input?: Buffer) =>
     spawnSync("git", ["-C", repoRoot, ...args], { input, maxBuffer: Infinity });
-  const blob = git(["cat-file", "blob", objectId]);
+  const blob = git([
+    "cat-file",
+    ...(textconv ? ["--textconv", `--path=${path}`] : ["blob"]),
+    objectId,
+  ]);
   if (blob.status === 0) return blob.stdout;
 
   // Git computes an id for a working file without storing its contents. The file on
@@ -581,7 +630,24 @@ function readVersion(repoRoot: string, path: string, objectId: string): Buffer |
     };
     // Try the exact bytes first: a diff keeps CRLF endings the indexed file already has,
     // while hash-object with a path always converts them.
-    return matches() || (!isLink && matches(`--path=${path}`)) ? contents : null;
+    if (!matches() && (isLink || !matches(`--path=${path}`))) return null;
+    if (!textconv) return contents;
+
+    // Git converts only stored objects on request, so run the file's textconv command
+    // the way git diff does: in a shell at the repository root, with the path added.
+    const attribute = git(["check-attr", "-z", "diff", "--", path])
+      .stdout.toString()
+      .split("\0")[2];
+    const driver = attribute === "unspecified" ? "default" : attribute;
+    const command = git(["config", "--get", `diff.${driver}.textconv`])
+      .stdout.toString()
+      .trim();
+    if (command === "") return contents;
+    const converted = spawnSync("sh", ["-c", `${command} "$@"`, command, path], {
+      cwd: repoRoot,
+      maxBuffer: Infinity,
+    });
+    return converted.status === 0 ? converted.stdout : null;
   } catch {
     return null;
   }
