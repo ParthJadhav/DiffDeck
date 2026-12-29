@@ -1747,6 +1747,25 @@ describe("server capabilities", () => {
       expect(await compare("a.txt")).toEqual(complete("old\n", join(outside, "secret.txt")));
     });
 
+    test("accepts an unchanged working file whose stored version already has CRLF endings", async () => {
+      const repo = createLongFileRepo();
+      const [storedCrlf, editedCrlf] = [base, edited].map((text) => text.replaceAll("\n", "\r\n"));
+      runGit(repo, ["config", "core.autocrlf", "false"]);
+      writeFileSync(join(repo, "long.txt"), storedCrlf);
+      runGit(repo, ["commit", "-qam", "CRLF endings"]);
+      // Git leaves these endings alone in a diff because the indexed file has them too.
+      runGit(repo, ["config", "core.autocrlf", "true"]);
+      writeFileSync(join(repo, "long.txt"), editedCrlf);
+
+      const review = await compareIn(repo, ["HEAD"]);
+      expect(await review.compare("long.txt")).toEqual(complete(storedCrlf, editedCrlf));
+      const reversed = await compareIn(repo, ["HEAD", "-R"]);
+      expect(await reversed.compare("long.txt")).toEqual(complete(editedCrlf, storedCrlf));
+
+      writeFileSync(join(repo, "long.txt"), editedCrlf.replace("line 30", "edited later"));
+      expect(await review.compare("long.txt")).toMatchObject({ status: 422, before: undefined });
+    });
+
     test("says when a rename changed no content", async () => {
       const repo = createLongFileRepo();
       runGit(repo, ["mv", "long.txt", "renamed.txt"]);

@@ -575,8 +575,13 @@ function readVersion(repoRoot: string, path: string, objectId: string): Buffer |
     const isLink = stats.isSymbolicLink();
     if (!isLink && !stats.isFile()) return null;
     const contents = isLink ? readlinkSync(target, { encoding: "buffer" }) : readFileSync(target);
-    const hash = git(["hash-object", "--stdin", ...(isLink ? [] : [`--path=${path}`])], contents);
-    return hash.status === 0 && hash.stdout.toString().startsWith(objectId) ? contents : null;
+    const matches = (...args: string[]) => {
+      const hash = git(["hash-object", "--stdin", ...args], contents);
+      return hash.status === 0 && hash.stdout.toString().startsWith(objectId);
+    };
+    // Try the exact bytes first: a diff keeps CRLF endings the indexed file already has,
+    // while hash-object with a path always converts them.
+    return matches() || (!isLink && matches(`--path=${path}`)) ? contents : null;
   } catch {
     return null;
   }
