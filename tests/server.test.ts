@@ -438,6 +438,621 @@ describe("server capabilities", () => {
     expect(runGit(repo, ["diff"]).match(/^@@/gm)).toHaveLength(1);
   });
 
+  for (const [action, cached, options] of [
+    ["stage", false, ["-U0"]],
+    ["stage", false, ["-U-0"]],
+    ["unstage", true, ["-U3", "--unified=-0"]],
+    ["stage", false, ["-U3", "-pU0"]],
+    ["unstage", true, ["--unified=0"]],
+    ["revert", false, ["-U3", "--unified=0", "--", "many.txt", "-U3"]],
+    ["revert", true, ["-U0"]],
+  ] as const) {
+    test(`${action} one zero-context hunk in a ${cached ? "cached" : "worktree"} diff (${options.join(" ")})`, async () => {
+      const repo = createMultiHunkRepo();
+      const path = "many.txt";
+      const original = runGit(repo, ["show", ":" + path]);
+      const edited = readFileSync(join(repo, path), "utf8");
+      const firstOnly = original.replace("line 2\n", "changed near start\n");
+      const secondOnly = original.replace("line 28\n", "changed near end\n");
+      if (cached) runGit(repo, ["add", path]);
+      const source = gitSource(repo, cached ? ["--cached", ...options] : [...options]);
+      const server = await startServer(source, 0, "127.0.0.1", { write: true });
+      servers.push(server);
+
+      const response = await postWrite(server, source, { action, hunkIndex: 1, path });
+      expect(response.status).toBe(200);
+      expect(runGit(repo, ["show", ":" + path])).toBe(
+        cached ? firstOnly : action === "stage" ? secondOnly : original,
+      );
+      expect(readFileSync(join(repo, path), "utf8")).toBe(action === "revert" ? firstOnly : edited);
+    });
+  }
+
+  for (const option of ["-W", "--function-context", "-pW"]) {
+    test(`reverts only the first function with -U0 ${option}`, async () => {
+      const repo = createWritableRepo();
+      const path = "a.txt";
+      const original = "function one() {\n  return 1;\n}\n\nfunction two() {\n  return 2;\n}\n";
+      const secondOnly = original.replace("return 2", "return 20");
+      writeFileSync(join(repo, path), original);
+      runGit(repo, ["add", path]);
+      writeFileSync(join(repo, path), secondOnly.replace("return 1", "return 10"));
+      const source = gitSource(repo, ["-U0", option]);
+      expect(source.current().rawDiff.match(/^@@/gm)).toHaveLength(2);
+      const server = await startServer(source, 0, "127.0.0.1", { write: true });
+      servers.push(server);
+
+      const response = await postWrite(server, source, { action: "revert", hunkIndex: 0, path });
+      expect(response.status).toBe(200);
+      expect(runGit(repo, ["show", ":" + path])).toBe(original);
+      expect(readFileSync(join(repo, path), "utf8")).toBe(secondOnly);
+    });
+  }
+
+  for (const options of [
+    ["-W", "--histogram"],
+    ["-W", "--diff-algorithm=histogram"],
+  ]) {
+    test(`reverts one zero-context hunk chosen with ${options.join(" ")}`, async () => {
+      const repo = createWritableRepo();
+      const path = "a.txt";
+      const original = "one {\n  a\n  b\n  c\n  a\n  b\n  b\n  a\n}\n\ntwo {\n  old\n}\n";
+      const secondOnly = original.replace("two {\n  old", "two {\n  new");
+      const edited = secondOnly.replace(/one \{[^}]*\}/, "one {\n  c\n  b\n  a\n  b\n  a\n  c\n}");
+      writeFileSync(join(repo, path), original);
+      runGit(repo, ["add", path]);
+      writeFileSync(join(repo, path), edited);
+      const source = gitSource(repo, ["-U0", ...options]);
+      // The default algorithm must pair these lines differently, or this proves nothing.
+      const hunks = (diff: string) => diff.slice(diff.indexOf("\n@@"));
+      const plain = gitSource(repo, ["-U0", ...options.slice(0, -1), "--diff-algorithm=myers"]);
+      expect(hunks(source.current().rawDiff)).not.toBe(hunks(plain.current().rawDiff));
+      const server = await startServer(source, 0, "127.0.0.1", { write: true });
+      servers.push(server);
+
+      const response = await postWrite(server, source, { action: "revert", hunkIndex: 0, path });
+      expect(response.status, await response.text()).toBe(200);
+      expect(readFileSync(join(repo, path), "utf8")).toBe(secondOnly);
+      expect(runGit(repo, ["show", ":" + path])).toBe(original);
+    });
+  }
+
+  for (const options of [["-M10%"], ["-C", "--find-copies-harder"]]) {
+    test(`unstages one zero-context hunk of a file matched by ${options.join(" ")}`, async () => {
+      const repo = createMultiHunkRepo();
+      const original = runGit(repo, ["show", ":many.txt"]);
+      runGit(repo, ["checkout", "--", "many.txt"]);
+      const rewritten = options[0] === "-M10%" ? /line [5-9]|line 1\d|line 2[0-5]/g : /line 5/g;
+      const firstOnly = original.replace(rewritten, (line) => `new ${line}`);
+      const staged = firstOnly.replace("line 28", "changed near end");
+      if (options[0] === "-M10%") rmSync(join(repo, "many.txt"));
+      writeFileSync(join(repo, "other.txt"), staged);
+      runGit(repo, ["add", "-A"]);
+      const source = gitSource(repo, ["--cached", "-U0", ...options]);
+      expect(source.current().files).toMatchObject([{ path: "other.txt", prevPath: "many.txt" }]);
+      const server = await startServer(source, 0, "127.0.0.1", { write: true });
+      servers.push(server);
+
+      const response = await postWrite(server, source, {
+        action: "unstage",
+        hunkIndex: 1,
+        path: "other.txt",
+      });
+      expect(response.status, await response.text()).toBe(200);
+      expect(runGit(repo, ["show", ":other.txt"])).toBe(firstOnly);
+      expect(readFileSync(join(repo, "other.txt"), "utf8")).toBe(staged);
+    });
+  }
+
+  test("reverting zero-context lines added at the end keeps the original final newline", async () => {
+    const repo = createWritableRepo();
+    const path = "a.txt";
+    const original = "first\nsame\n";
+    writeFileSync(join(repo, path), original);
+    runGit(repo, ["add", path]);
+    writeFileSync(join(repo, path), "first\nsame\nsame\nsame");
+    const source = gitSource(repo, ["-U0"]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const response = await postWrite(server, source, { action: "revert", hunkIndex: 0, path });
+    expect(response.status).toBe(200);
+    expect(readFileSync(join(repo, path), "utf8")).toBe(original);
+  });
+
+  test("rejects a filtered zero-context hunk that matches a different block", async () => {
+    const repo = createWritableRepo();
+    const path = "a.txt";
+    const original = "start\nA\nB\nC\ngap\nA\n  B\nC\ngap\nlast\nend\n";
+    const firstOnly = original.replace("A\nB\nC", "X\n  B\nY");
+    const edited = firstOnly.replace("last", "changed");
+    writeFileSync(join(repo, path), original);
+    runGit(repo, ["add", path]);
+    writeFileSync(join(repo, path), edited);
+    const options = ["-U0", "--inter-hunk-context=1"];
+    const source = gitSource(repo, [...options, "-w"]);
+    expect(source.current().rawDiff).toContain("-A\n+X\n   B\n-C\n+Y");
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+    const write = { action: "stage", hunkIndex: 0, path };
+    const refused = await postWrite(server, source, write);
+    expect(runGit(repo, ["show", ":" + path])).toBe(original);
+    expect(readFileSync(join(repo, path), "utf8")).toBe(edited);
+    expect(refused.status).toBe(422);
+
+    const raw = gitSource(repo, options);
+    const retry = await startServer(raw, 0, "127.0.0.1", { write: true });
+    servers.push(retry);
+    expect((await postWrite(retry, raw, write)).status).toBe(200);
+    expect(runGit(repo, ["show", ":" + path])).toBe(firstOnly);
+    expect(readFileSync(join(repo, path), "utf8")).toBe(edited);
+  });
+
+  test("staging a zero-context hunk leaves the executable bit unstaged", async () => {
+    const repo = createMultiHunkRepo();
+    runGit(repo, ["config", "core.fileMode", "true"]);
+    const path = "many.txt";
+    const file = join(repo, path);
+    const original = runGit(repo, ["show", ":" + path]);
+    const edited = readFileSync(file, "utf8");
+    chmodSync(file, 0o755);
+    const source = gitSource(repo, ["-U0"]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const response = await postWrite(server, source, { action: "stage", hunkIndex: 1, path });
+    expect(response.status).toBe(200);
+    expect(runGit(repo, ["ls-files", "--stage", "--", path])).toStartWith("100644 ");
+    expect(runGit(repo, ["show", ":" + path])).toBe(
+      original.replace("line 28\n", "changed near end\n"),
+    );
+    expect(statSync(file).mode & 0o777).toBe(0o755);
+    expect(readFileSync(file, "utf8")).toBe(edited);
+  });
+
+  for (const change of ["deletion", "edit"]) {
+    test(`rejects a cached zero-context hunk revert after an unstaged ${change} and allows retry`, async () => {
+      const repo = createMultiHunkRepo();
+      const path = "many.txt";
+      const file = join(repo, path);
+      const staged = readFileSync(file, "utf8");
+      const unstaged = staged.replace("line 15", "local edit");
+      runGit(repo, ["add", path]);
+      const source = gitSource(repo, ["--cached", "-U0"]);
+      const server = await startServer(source, 0, "127.0.0.1", { write: true });
+      servers.push(server);
+      const write = { action: "revert", hunkIndex: 1, path };
+
+      if (change === "deletion") rmSync(file);
+      else writeFileSync(file, unstaged);
+      expect((await postWrite(server, source, write)).status).toBe(422);
+      expect(runGit(repo, ["show", ":" + path])).toBe(staged);
+      if (change === "deletion") expect(existsSync(file)).toBe(false);
+      else expect(readFileSync(file, "utf8")).toBe(unstaged);
+
+      writeFileSync(file, staged);
+      utimesSync(file, 1, 1);
+      const retry = await postWrite(server, source, write);
+      expect(retry.status, await retry.text()).toBe(200);
+      const firstOnly = staged.replace("changed near end", "line 28");
+      expect(runGit(repo, ["show", ":" + path])).toBe(firstOnly);
+      expect(readFileSync(file, "utf8")).toBe(firstOnly);
+    });
+  }
+
+  for (const options of [[], ["-U0"]]) {
+    test(`reverts one cached hunk of a file left out by a sparse checkout (${options.join(" ") || "default context"})`, async () => {
+      const repo = createMultiHunkRepo();
+      const path = "many.txt";
+      const file = join(repo, path);
+      const staged = readFileSync(file, "utf8");
+      runGit(repo, ["add", path]);
+      runGit(repo, ["sparse-checkout", "set", "--no-cone", "/other/"]);
+      expect(existsSync(file)).toBe(false);
+      expect(runGit(repo, ["ls-files", "-v", path])).toBe(`S ${path}\n`);
+      const source = gitSource(repo, ["--cached", ...options]);
+      const server = await startServer(source, 0, "127.0.0.1", { write: true });
+      servers.push(server);
+
+      const response = await postWrite(server, source, { action: "revert", hunkIndex: 1, path });
+      expect(response.status, await response.text()).toBe(200);
+      const firstOnly = staged.replace("changed near end", "line 28");
+      expect(runGit(repo, ["show", ":" + path])).toBe(firstOnly);
+      expect(readFileSync(file, "utf8")).toBe(firstOnly);
+    });
+  }
+
+  test("refuses a cached hunk revert after a deletion hidden by assume-unchanged", async () => {
+    const repo = createMultiHunkRepo();
+    const path = "many.txt";
+    const staged = readFileSync(join(repo, path), "utf8");
+    runGit(repo, ["add", path]);
+    runGit(repo, ["update-index", "--assume-unchanged", path]);
+    rmSync(join(repo, path));
+    const source = gitSource(repo, ["--cached", "-U0"]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const refused = await postWrite(server, source, { action: "revert", hunkIndex: 1, path });
+    expect(refused.status).toBe(422);
+    expect(await refused.text()).toContain("many.txt has unstaged changes");
+    expect(runGit(repo, ["show", ":" + path])).toBe(staged);
+    expect(existsSync(join(repo, path))).toBe(false);
+  });
+
+  test("stages one interior hunk when bare GIT_DIFF_OPTS=-u overrides -U3", async () => {
+    const repo = createMultiHunkRepo();
+    const path = "many.txt";
+    const edited = readFileSync(join(repo, path), "utf8");
+    const previous = process.env.GIT_DIFF_OPTS;
+    process.env.GIT_DIFF_OPTS = "-u";
+    try {
+      const source = gitSource(repo, ["-U3"]);
+      const server = await startServer(source, 0, "127.0.0.1", { write: true });
+      servers.push(server);
+      const response = await postWrite(server, source, { action: "stage", hunkIndex: 1, path });
+      expect(response.status).toBe(200);
+      expect(runGit(repo, ["show", ":" + path])).toBe(
+        edited.replace("changed near start", "line 2"),
+      );
+      expect(readFileSync(join(repo, path), "utf8")).toBe(edited);
+    } finally {
+      if (previous == null) delete process.env.GIT_DIFF_OPTS;
+      else process.env.GIT_DIFF_OPTS = previous;
+    }
+  });
+
+  test("refuses a relative path that shadows a modified root file", async () => {
+    const repo = createWritableRepo();
+    mkdirSync(join(repo, "dir"));
+    const original = "A\nB\nC\nD\nE\n";
+    const root = "A\nroot\nC\nother\nE\n";
+    const nested = "A\nnested\nC\nchange\nE\n";
+    for (const path of ["a.txt", "dir/a.txt"]) writeFileSync(join(repo, path), original);
+    runGit(repo, ["add", "."]);
+    writeFileSync(join(repo, "a.txt"), root);
+    writeFileSync(join(repo, "dir/a.txt"), nested);
+    const source = gitSource(repo, ["-U0", "--relative=dir/"]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const response = await postWrite(server, source, {
+      action: "revert",
+      hunkIndex: 0,
+      path: "a.txt",
+    });
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe(root);
+    expect(readFileSync(join(repo, "dir/a.txt"), "utf8")).toBe(nested);
+    expect(runGit(repo, ["show", ":a.txt"])).toBe(original);
+    expect(runGit(repo, ["show", ":dir/a.txt"])).toBe(original);
+    expect(response.status).toBe(422);
+  });
+
+  for (const literal of ["--cached", "--staged"]) {
+    test(`keeps a worktree review when -S consumes ${literal}`, async () => {
+      const repo = createWritableRepo();
+      const path = "a.txt";
+      const original = `A\nold\nC\nflag ${literal}\nD\nE\nF\n`;
+      const firstOnly = original.replace("old", `flag ${literal}`);
+      const edited = firstOnly.replace("E", "other");
+      writeFileSync(join(repo, path), original);
+      runGit(repo, ["add", path]);
+      writeFileSync(join(repo, path), edited);
+      const source = gitSource(repo, ["-U0", "-S", literal]);
+      const server = await startServer(source, 0, "127.0.0.1", { write: true });
+      servers.push(server);
+
+      const rejected = await postWrite(server, source, { action: "unstage", hunkIndex: 0, path });
+      expect(runGit(repo, ["show", ":" + path])).toBe(original);
+      expect(readFileSync(join(repo, path), "utf8")).toBe(edited);
+      expect(rejected.status).toBe(422);
+
+      const staged = await postWrite(server, source, { action: "stage", hunkIndex: 0, path });
+      expect(staged.status).toBe(200);
+      expect(runGit(repo, ["show", ":" + path])).toBe(firstOnly);
+      expect(readFileSync(join(repo, path), "utf8")).toBe(edited);
+    });
+  }
+
+  test("rejects a bundled reverse flag before reverting a matching line elsewhere", async () => {
+    const repo = createWritableRepo();
+    const path = "a.txt";
+    const original = "A\nB\nC\nB\nD\nE\nF\n";
+    const edited = "A\nX\nC\nB\nD\nY\nF\n";
+    writeFileSync(join(repo, path), original);
+    runGit(repo, ["add", path]);
+    writeFileSync(join(repo, path), edited);
+    const source = gitSource(repo, ["-pRU0", "--src-prefix=b/", "--dst-prefix=a/"]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const response = await postWrite(server, source, { action: "revert", hunkIndex: 0, path });
+    expect(readFileSync(join(repo, path), "utf8")).toBe(edited);
+    expect(runGit(repo, ["show", ":" + path])).toBe(original);
+    expect(response.status).toBe(422);
+    const session = await fetch(`${server.url}api/session`);
+    expect(await session.json()).toMatchObject({
+      capabilities: { write: false, writeActions: [] },
+    });
+  });
+
+  test("rejects swapped output indicators before reverting an unrelated line", async () => {
+    const repo = createWritableRepo();
+    const path = "a.txt";
+    const original = "A\nB\nC\nB\nD\nE\nF\n";
+    const edited = "A\nX\nC\nB\nD\nY\nF\n";
+    writeFileSync(join(repo, path), original);
+    runGit(repo, ["add", path]);
+    writeFileSync(join(repo, path), edited);
+    const source = gitSource(repo, ["-U0", "--output-indicator-new=-", "--output-indicator-old=+"]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const response = await postWrite(server, source, { action: "revert", hunkIndex: 0, path });
+    expect(readFileSync(join(repo, path), "utf8")).toBe(edited);
+    expect(runGit(repo, ["show", ":" + path])).toBe(original);
+    expect(response.status).toBe(422);
+  });
+
+  test("reverts only the nested file in a zero-context diff without prefixes", async () => {
+    const repo = createWritableRepo();
+    const path = "dir/file.txt";
+    const original = "A\nB\nC\nD\nE\n";
+    const edited = "A\nX\nC\nY\nE\n";
+    mkdirSync(join(repo, "dir"));
+    writeFileSync(join(repo, path), original);
+    writeFileSync(join(repo, "file.txt"), edited);
+    runGit(repo, ["add", path, "file.txt"]);
+    writeFileSync(join(repo, path), edited);
+    const source = gitSource(repo, ["-U0", "--no-prefix", "--", path]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const response = await postWrite(server, source, { action: "revert", hunkIndex: 0, path });
+    expect(response.status).toBe(200);
+    expect(readFileSync(join(repo, "file.txt"), "utf8")).toBe(edited);
+    expect(readFileSync(join(repo, path), "utf8")).toBe(original.replace("D", "Y"));
+    expect(runGit(repo, ["show", ":" + path])).toBe(original);
+    expect(runGit(repo, ["show", ":file.txt"])).toBe(edited);
+  });
+
+  test("stages an ordinary hunk when textconv changes only its function heading", async () => {
+    const repo = createWritableRepo();
+    const path = "a.txt";
+    const original = "xxFunction\n  a\n  b\n  c\n  d\n  old\n  end\n";
+    const edited = original.replace("old", "new");
+    writeFileSync(join(repo, ".gitattributes"), "a.txt diff=strip\n");
+    runGit(repo, ["config", "diff.strip.textconv", "sed 's/^xx//'"]);
+    writeFileSync(join(repo, path), original);
+    runGit(repo, ["add", path]);
+    writeFileSync(join(repo, path), edited);
+    const source = gitSource(repo, ["--", path]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const response = await postWrite(server, source, { action: "stage", hunkIndex: 0, path });
+    expect(response.status).toBe(200);
+    expect(runGit(repo, ["show", ":" + path])).toBe(edited);
+    expect(readFileSync(join(repo, path), "utf8")).toBe(edited);
+  });
+
+  test("stages a plain hunk when textconv changes only another hunk", async () => {
+    const repo = createMultiHunkRepo();
+    const path = "many.txt";
+    const original = runGit(repo, ["show", ":" + path]).replace("line 2\n", "xxold\n");
+    const staged = original.replace("line 28", "changed near end");
+    const edited = staged.replace("xxold", "xxnew");
+    writeFileSync(join(repo, ".gitattributes"), "many.txt diff=strip\n");
+    runGit(repo, ["config", "diff.strip.textconv", "sed 's/^xx//'"]);
+    writeFileSync(join(repo, path), original);
+    runGit(repo, ["add", path]);
+    writeFileSync(join(repo, path), edited);
+    const source = gitSource(repo, ["--", path]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const response = await postWrite(server, source, { action: "stage", hunkIndex: 1, path });
+    expect(response.status).toBe(200);
+    expect(runGit(repo, ["show", ":" + path])).toBe(staged);
+    expect(readFileSync(join(repo, path), "utf8")).toBe(edited);
+  });
+
+  test("rejects a textconv hunk that would revert an unrelated matching line", async () => {
+    const repo = createWritableRepo();
+    const path = "a.txt";
+    const original = "A\nxxold\nB\nnew\nC\n";
+    const edited = original.replace("xxold", "xxnew");
+    writeFileSync(join(repo, ".gitattributes"), "a.txt diff=strip\n");
+    runGit(repo, ["config", "diff.strip.textconv", "sed 's/^xx//'"]);
+    writeFileSync(join(repo, path), original);
+    runGit(repo, ["add", path]);
+    writeFileSync(join(repo, path), edited);
+    const source = gitSource(repo, ["-U0", "--textconv", "--", path]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const write = { action: "revert", hunkIndex: 0, path };
+    const response = await postWrite(server, source, write);
+    expect(readFileSync(join(repo, path), "utf8")).toBe(edited);
+    expect(runGit(repo, ["show", ":" + path])).toBe(original);
+    expect(response.status).toBe(422);
+
+    const raw = gitSource(repo, ["-U0", "--no-textconv", "--", path]);
+    const retry = await startServer(raw, 0, "127.0.0.1", { write: true });
+    servers.push(retry);
+    expect((await postWrite(retry, raw, write)).status).toBe(200);
+    expect(readFileSync(join(repo, path), "utf8")).toBe(original);
+  });
+
+  test("reverting a zero-context hunk restores the original Latin-1 bytes", async () => {
+    const repo = createMultiHunkRepo();
+    const path = "many.txt";
+    const file = join(repo, path);
+    const edited = readFileSync(file, "utf8");
+    const original = runGit(repo, ["show", ":" + path]).replace("line 2\n", "café\n");
+    writeFileSync(file, original, "latin1");
+    runGit(repo, ["commit", "-qam", "Latin-1 text"]);
+    writeFileSync(file, edited);
+    const source = gitSource(repo, ["-U0"]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const response = await postWrite(server, source, { action: "revert", hunkIndex: 0, path });
+    expect(response.status).toBe(200);
+    expect(readFileSync(file)).toEqual(
+      Buffer.from(edited.replace("changed near start", "café"), "latin1"),
+    );
+    expect(runGit(repo, ["diff", "--cached"])).toBe("");
+  });
+
+  for (const hidden of [false, true]) {
+    for (const action of ["stage", "unstage", "revert"] as const) {
+      test(`${action} targets the right repeated line after an ${hidden ? "ignored" : "omitted"} insertion`, async () => {
+        const repo = createMultiHunkRepo();
+        const path = "many.txt";
+        const original = runGit(repo, ["show", ":" + path]).replace("line 21", "line 20");
+        writeFileSync(join(repo, path), original);
+        runGit(repo, ["commit", "-qam", "repeat original line"]);
+        const inserted = original.replace("line 2\n", hidden ? "\nline 2\n" : "extra\nline 2\n");
+        const edited = inserted.replace("line 20", "line 19");
+        writeFileSync(join(repo, path), edited);
+        const cached = action === "unstage";
+        if (cached) runGit(repo, ["add", path]);
+        const options = cached ? ["--cached", "-U0"] : ["-U0"];
+        if (hidden) options.push("--ignore-blank-lines");
+        const source = gitSource(repo, options);
+        const server = await startServer(source, 0, "127.0.0.1", { write: true });
+        servers.push(server);
+
+        const response = await postWrite(server, source, {
+          action,
+          hunkIndex: hidden ? 0 : 1,
+          path,
+        });
+        expect(response.status).toBe(200);
+        expect(runGit(repo, ["show", ":" + path])).toBe(
+          cached
+            ? inserted
+            : action === "stage"
+              ? original.replace("line 20", "line 19")
+              : original,
+        );
+        expect(readFileSync(join(repo, path), "utf8")).toBe(
+          action === "revert" ? inserted : edited,
+        );
+      });
+    }
+  }
+
+  for (const [search, literal] of [
+    ["-S", "-U3"],
+    ["-S", "-U0"],
+    ["-pS", "-U0"],
+    ["-pG", "-U3"],
+  ] as const) {
+    test(`treats ${literal} after ${search} as search text when staging`, async () => {
+      const repo = createMultiHunkRepo();
+      const path = "many.txt";
+      const original = runGit(repo, ["show", ":" + path]);
+      const edited = original.replace("line 2\n", literal + "\n").replace("line 28", literal);
+      writeFileSync(join(repo, path), edited);
+      const explicit = literal === "-U3";
+      if (!explicit) runGit(repo, ["config", "diff.context", "0"]);
+      const source = gitSource(repo, explicit ? ["-U0", search, literal] : [search, literal]);
+      const server = await startServer(source, 0, "127.0.0.1", { write: true });
+      servers.push(server);
+
+      const response = await postWrite(server, source, { action: "stage", hunkIndex: 1, path });
+      expect(response.status).toBe(explicit ? 200 : 422);
+      expect(runGit(repo, ["show", ":" + path])).toBe(
+        explicit ? original.replace("line 28", literal) : original,
+      );
+      expect(readFileSync(join(repo, path), "utf8")).toBe(edited);
+    });
+  }
+
+  for (const options of [["--relative=dir/", "--no-relative"], ["--relative="]]) {
+    test(`stages the whole file when ${options.join(" ")} preserves root paths`, async () => {
+      const repo = createMultiHunkRepo();
+      const source = gitSource(repo, options);
+      const server = await startServer(source, 0, "127.0.0.1", { write: true });
+      servers.push(server);
+
+      const response = await postWrite(server, source, { action: "stage", path: "many.txt" });
+      expect(response.status).toBe(200);
+      expect(runGit(repo, ["show", ":many.txt"])).toBe(
+        readFileSync(join(repo, "many.txt"), "utf8"),
+      );
+    });
+  }
+
+  async function stageOffsetHunk(options: string[]) {
+    const repo = createMultiHunkRepo();
+    const path = "many.txt";
+    const original = runGit(repo, ["show", ":" + path]);
+    const edited = original.replace("line 15", "changed");
+    writeFileSync(join(repo, ".gitattributes"), "many.txt diff=strip\n");
+    runGit(repo, ["config", "diff.strip.textconv", "sed '1d'"]);
+    writeFileSync(join(repo, path), edited);
+    const source = gitSource(repo, [...options, "--", path]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const response = await postWrite(server, source, { action: "stage", hunkIndex: 0, path });
+    expect(response.status).toBe(200);
+    expect(runGit(repo, ["show", ":" + path])).toBe(edited);
+    expect(readFileSync(join(repo, path), "utf8")).toBe(edited);
+  }
+
+  test("stages an ordinary hunk at an offset after textconv removes a line", async () => {
+    await stageOffsetHunk([]);
+  });
+
+  for (const override of ["--unified=3", "-u3"]) {
+    test(`stages an offset hunk when GIT_DIFF_OPTS=${override} overrides -U0`, async () => {
+      const previous = process.env.GIT_DIFF_OPTS;
+      process.env.GIT_DIFF_OPTS = override;
+      try {
+        await stageOffsetHunk(["-U0"]);
+      } finally {
+        if (previous == null) delete process.env.GIT_DIFF_OPTS;
+        else process.env.GIT_DIFF_OPTS = previous;
+      }
+    });
+  }
+
+  for (const override of ["-pU3", "-U+3", "--unified=+3", "-U 3", "--unified= 3"]) {
+    test(`stages an offset hunk when ${override} overrides -U0`, async () => {
+      await stageOffsetHunk(["-U0", override]);
+    });
+  }
+
+  test("rejects a zero-context patch without an explicit context option", async () => {
+    const repo = createMultiHunkRepo();
+    runGit(repo, ["config", "diff.context", "0"]);
+    const original = runGit(repo, ["show", ":many.txt"]);
+    const edited = readFileSync(join(repo, "many.txt"), "utf8");
+    const source = gitSource(repo, ["--", "many.txt", "-U0"]);
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const write = { action: "stage", hunkIndex: 1, path: "many.txt" };
+    const response = await postWrite(server, source, write);
+    expect(response.status).toBe(422);
+    expect(runGit(repo, ["show", ":many.txt"])).toBe(original);
+    expect(readFileSync(join(repo, "many.txt"), "utf8")).toBe(edited);
+
+    const withContext = gitSource(repo, ["-U0", "--unified=3"]);
+    const retry = await startServer(withContext, 0, "127.0.0.1", { write: true });
+    servers.push(retry);
+    const result = await postWrite(retry, withContext, write);
+    expect(result.status).toBe(200);
+    expect(runGit(repo, ["show", ":many.txt"])).toBe(
+      original.replace("line 28", "changed near end"),
+    );
+    expect(readFileSync(join(repo, "many.txt"), "utf8")).toBe(edited);
+  });
+
   test("reverts cached whole-file changes from both the index and worktree", async () => {
     const repo = createWritableRepo();
     runGit(repo, ["add", "a.txt"]);
@@ -1326,6 +1941,61 @@ describe("git diff source", () => {
     }
     expect(runGit(repo, ["diff", "--cached"])).toBe("");
     expect(readFileSync(join(repo, "many.txt"), "utf8")).toBe(before);
+  });
+
+  test("refuses a zero-context revert that would discard hidden indentation", async () => {
+    const repo = createMultiHunkRepo();
+    const path = "many.txt";
+    const original = runGit(repo, ["show", ":" + path]);
+    const edited = original
+      .replace("line 11", "  line 11")
+      .replace("line 12", "changed")
+      .replace("line 28", "another edit");
+    writeFileSync(join(repo, path), edited);
+    const source = gitSource(repo, ["-U0"]);
+    source.setWhitespaceMode("ignore-all");
+    expect(source.current().rawDiff).toContain("@@ -12 +12 @@");
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const refused = await postWrite(server, source, { action: "revert", hunkIndex: 0, path });
+    expect(refused.status).toBe(422);
+    expect(runGit(repo, ["show", ":" + path])).toBe(original);
+    expect(readFileSync(join(repo, path), "utf8")).toBe(edited);
+
+    const reverted = await postWrite(server, source, { action: "revert", hunkIndex: 1, path });
+    expect(reverted.status).toBe(200);
+    expect(runGit(repo, ["show", ":" + path])).toBe(original);
+    expect(readFileSync(join(repo, path), "utf8")).toBe(edited.replace("another edit", "line 28"));
+  });
+
+  test("refuses hidden indentation inside a zero-context hunk with matching ranges", async () => {
+    const repo = createMultiHunkRepo();
+    const path = "many.txt";
+    const original = runGit(repo, ["show", ":" + path]);
+    const edited = original
+      .replace("line 2", "first edit")
+      .replace("line 3", "  line 3")
+      .replace("line 4", "second edit")
+      .replace("line 8", "another edit");
+    writeFileSync(join(repo, path), edited);
+    const source = gitSource(repo, ["-U0", "--inter-hunk-context=1"]);
+    expect(source.current().rawDiff).toContain("@@ -2,3 +2,3 @@");
+    source.setWhitespaceMode("ignore-all");
+    expect(source.current().rawDiff).toContain("@@ -2,3 +2,3 @@");
+    const server = await startServer(source, 0, "127.0.0.1", { write: true });
+    servers.push(server);
+
+    const refused = await postWrite(server, source, { action: "revert", hunkIndex: 0, path });
+    expect(refused.status).toBe(422);
+    expect(runGit(repo, ["show", ":" + path])).toBe(original);
+    expect(readFileSync(join(repo, path), "utf8")).toBe(edited);
+
+    source.setWhitespaceMode("normal");
+    const reverted = await postWrite(server, source, { action: "revert", hunkIndex: 0, path });
+    expect(reverted.status).toBe(200);
+    expect(runGit(repo, ["show", ":" + path])).toBe(original);
+    expect(readFileSync(join(repo, path), "utf8")).toBe(original.replace("line 8", "another edit"));
   });
 
   test("unstages one hunk of a staged rename without dropping the other", async () => {

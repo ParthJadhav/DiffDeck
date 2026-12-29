@@ -75,9 +75,15 @@ function gitFailure(
   ]);
 }
 
-function runGit(repo: string, args: readonly string[]): string {
+function runGit(
+  repo: string,
+  args: readonly string[],
+  encoding: "utf8" | "latin1" = "utf8",
+  env = process.env,
+): string {
   const result = spawnSync("git", ["-C", repo, ...args], {
-    encoding: "utf8",
+    encoding: "buffer",
+    env,
     maxBuffer: GIT_MAX_BUFFER,
   });
 
@@ -90,12 +96,12 @@ function runGit(repo: string, args: readonly string[]): string {
   }
 
   if (result.status !== 0) {
-    const stderr = typeof result.stderr === "string" ? result.stderr.trim() : "";
+    const stderr = result.stderr.toString().trim();
     const message = stderr.length > 0 ? stderr : `git ${args.join(" ")} failed`;
     throw gitFailure(message, repo, args, result.status, result.signal);
   }
 
-  return typeof result.stdout === "string" ? result.stdout : "";
+  return result.stdout.toString(encoding);
 }
 
 function runGitAsync(repo: string, args: readonly string[]): Promise<string> {
@@ -197,14 +203,18 @@ export function getFileDiff(
   diffArgs: readonly string[],
   paths: string | readonly string[],
   whitespaceMode: DiffWhitespaceMode,
+  encoding: "utf8" | "latin1" = "utf8",
+  env = process.env,
 ): string {
   const separator = diffArgs.indexOf("--");
   const diffOptions = separator === -1 ? diffArgs : diffArgs.slice(0, separator);
   const pathspec = typeof paths === "string" ? [paths] : paths;
-  return runGit(repoRoot, [
-    LITERAL_PATHS,
-    ...gitDiffArgs([...diffOptions, "--", ...pathspec], whitespaceMode),
-  ]);
+  return runGit(
+    repoRoot,
+    [LITERAL_PATHS, ...gitDiffArgs([...diffOptions, "--", ...pathspec], whitespaceMode)],
+    encoding,
+    env,
+  );
 }
 
 function decodeGitQuotedPathToken(input: string, startIndex: number): GitPathToken | null {

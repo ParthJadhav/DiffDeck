@@ -8,7 +8,7 @@ import {
   type ImageSideName,
   type WriteAction,
 } from "./protocol.js";
-import { headDiffArgs } from "./pathspecs.js";
+import { hasOption, headDiffArgs, isOptionValue, optionsOf } from "./pathspecs.js";
 import type { DiffSession } from "./types.js";
 
 type WriteDiffMode = "worktree" | "cached" | "readonly";
@@ -39,23 +39,58 @@ export function getAvailableWriteActions(diffArgs: readonly string[]): WriteActi
   return [];
 }
 
+// Only scan flags that take no value. In -pRU0, R reverses the diff, but
+// in -pSR it is search text, and in -pS -U0 the next argument is search text.
+const SHORT_WRITE_FLAGS = /^-[puzsRabwdWD0123]+/;
+
+function writeOptions(diffArgs: readonly string[]): string[] {
+  return optionsOf(diffArgs).map((arg) => {
+    const flags = SHORT_WRITE_FLAGS.exec(arg)?.[0];
+    if (!flags) return arg;
+    if (flags.includes("R")) return "-R";
+    return "-" + arg.slice(flags.length);
+  });
+}
+
 function getWriteDiffMode(diffArgs: readonly string[]): WriteDiffMode {
-  const separator = diffArgs.indexOf("--");
-  const diffOptions = separator === -1 ? diffArgs : diffArgs.slice(0, separator);
+  const diffOptions = writeOptions(diffArgs);
   const positional = diffOptions.filter((argument) => !argument.startsWith("-"));
-  const incompatible = diffOptions.some(
-    (argument) =>
+  // A stripped directory prefix can make a displayed path name another file at the root.
+  let relativePrefix = false;
+  for (const [index, argument] of diffOptions.entries()) {
+    if (isOptionValue(diffOptions, index)) continue;
+    if (argument.startsWith("--relative=")) relativePrefix = argument !== "--relative=";
+    if (argument === "--no-relative") relativePrefix = false;
+    if (
       argument === "-R" ||
       argument === "--reverse" ||
       argument === "--no-index" ||
       argument === "--merge-base" ||
       argument === "--output" ||
-      argument.startsWith("--output="),
-  );
-  if (positional.length > 0 || incompatible) return "readonly";
-  return diffOptions.includes("--cached") || diffOptions.includes("--staged")
+      argument.startsWith("--output=")
+    ) {
+      return "readonly";
+    }
+  }
+  if (positional.length > 0 || relativePrefix) return "readonly";
+  return hasOption(diffOptions, "--cached") || hasOption(diffOptions, "--staged")
     ? "cached"
     : "worktree";
+}
+
+function usesZeroContext(diffArgs: readonly string[]): boolean {
+  // Git reads GIT_DIFF_OPTS after command-line options and uses lowercase -u here.
+  const override = /^(?:--unified=|-u)(.*)/.exec(process.env.GIT_DIFF_OPTS ?? "");
+  if (override) return override[1] === "" || Number.parseInt(override[1]!, 10) === 0;
+
+  let zeroContext = false;
+  const options = writeOptions(diffArgs);
+  for (const [index, option] of options.entries()) {
+    if (isOptionValue(options, index)) continue;
+    const match = /^(?:-U|--unified=)\s*[+-]?(\d+)$/.exec(option);
+    if (match) zeroContext = Number(match[1]) === 0;
+  }
+  return zeroContext;
 }
 
 export function applyWriteAction(
@@ -83,15 +118,40 @@ export function applyWriteAction(
     return { ok: false, error: "The requested hunk index is invalid." };
   }
 
+  const summary = session.files.find((file) => file.path === path);
   if (typeof hunkIndex === "number") {
-    let patch: string | null;
+    const zeroContext = usesZeroContext(session.diffArgs);
+    let patch: Buffer | null;
     try {
-      patch = selectHunkPatch(session, path, whitespaceMode, hunkIndex, action !== "stage");
+      if (mode === "cached" && action === "revert") {
+        // apply --index recreates a missing working copy, undoing an unstaged deletion.
+        const changed = findUnstagedChange(session.repoRoot, [path]);
+        if (changed) return unstagedChangeError(changed);
+        // Refresh Git's stat cache if the user restored the staged bytes before retrying.
+        const diff = spawnSync(
+          "git",
+          ["-C", session.repoRoot, LITERAL_PATHS, "diff", "--quiet", "--", path],
+          { encoding: "utf8" },
+        );
+        if (diff.status === 1) return unstagedChangeError(path);
+        if (diff.status !== 0) {
+          return { ok: false, error: diff.stderr || "Unable to check for unstaged changes." };
+        }
+      }
+      patch = selectHunkPatch(
+        session,
+        path,
+        whitespaceMode,
+        hunkIndex,
+        action !== "stage",
+        zeroContext,
+      );
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
     if (patch == null) return { ok: false, error: "The requested hunk no longer exists." };
     const applyArgs = ["-C", session.repoRoot, "apply"];
+    if (zeroContext) applyArgs.push("--unidiff-zero");
     if (mode === "worktree" && action === "stage") applyArgs.push("--cached");
     if (mode === "cached" && action === "unstage") applyArgs.push("--cached", "--reverse");
     if (mode === "cached" && action === "revert") applyArgs.push("--index", "--reverse");
@@ -103,7 +163,6 @@ export function applyWriteAction(
   }
   // Renamed files occupy two index entries; acting on only the new path
   // would leave the old path's staged deletion dangling.
-  const summary = session.files.find((file) => file.path === path);
   const paths =
     summary?.prevPath != null && summary.prevPath !== path ? [path, summary.prevPath] : [path];
   if (mode === "cached" && action === "revert") {
@@ -115,12 +174,7 @@ export function applyWriteAction(
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
-    if (changed) {
-      return {
-        ok: false,
-        error: `${changed} has unstaged changes this review does not show. Nothing was reverted. Stage or discard them first.`,
-      };
-    }
+    if (changed) return unstagedChangeError(changed);
   }
   const args =
     action === "stage"
@@ -138,7 +192,14 @@ export function applyWriteAction(
     : { ok: false, error: result.stderr || `Unable to ${action} ${path}.` };
 }
 
-/** The first of these paths, if any, where restoring HEAD would lose unstaged work. */
+function unstagedChangeError(path: string): ActionResult {
+  return {
+    ok: false,
+    error: `${path} has unstaged changes this review does not show. Nothing was reverted. Stage or discard them first.`,
+  };
+}
+
+/** The first of these paths, if any, where reverting would lose unstaged work. */
 function findUnstagedChange(repoRoot: string, paths: string[]): string | undefined {
   // Output stays in bytes: a tracked path need not be valid UTF-8.
   const git = (args: string[], indexFile?: string, input?: Buffer) => {
@@ -228,7 +289,14 @@ function capitalize(value: string): string {
 
 type ParsedPatch = {
   header: string[];
-  hunks: Array<{ lines: string[]; oldStart: number; oldEnd: number }>;
+  hunks: Array<{
+    lines: string[];
+    oldStart: number;
+    oldEnd: number;
+    oldCount: number;
+    newStart: number;
+    newCount: number;
+  }>;
 };
 
 // Lines keep their "\r": a CRLF file's patch must carry it for `git apply`
@@ -246,13 +314,17 @@ function parsePatch(diff: string): ParsedPatch {
   if (firstHunk === -1) return { header: lines, hunks: [] };
   const hunks: ParsedPatch["hunks"] = [];
   for (let index = firstHunk; index < lines.length; index += 1) {
-    const match = lines[index]!.match(/^@@ -(\d+)(?:,(\d+))? /);
+    const match = lines[index]!.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
     if (match != null) {
       const oldStart = Number(match[1]);
       const oldCount = match[2] == null ? 1 : Number(match[2]);
-      hunks.push({ lines: [], oldStart, oldEnd: oldStart + Math.max(oldCount, 1) });
+      const newStart = Number(match[3]);
+      const newCount = match[4] == null ? 1 : Number(match[4]);
+      const oldEnd = oldStart + Math.max(oldCount, 1);
+      hunks.push({ lines: [], oldStart, oldEnd, oldCount, newStart, newCount });
     }
-    hunks.at(-1)!.lines.push(lines[index]!);
+    // A function heading after @@ is descriptive and can differ under textconv.
+    hunks.at(-1)!.lines.push(match?.[0] ?? lines[index]!);
   }
   return { header: lines.slice(0, firstHunk), hunks };
 }
@@ -277,6 +349,66 @@ function contentOnlyHeader(header: string[]): string[] {
     });
 }
 
+/** One side of a hunk, with line endings; `omit` marks the other side's lines. */
+function hunkSide(hunk: ParsedPatch["hunks"][number], omit: "+" | "-"): string[] {
+  const side: string[] = [];
+  let shown = false;
+  for (const line of hunk.lines.slice(1)) {
+    if (line.startsWith("\\")) {
+      // "\ No newline at end of file" describes the line above it.
+      if (shown) side.push(side.pop()!.slice(0, -1));
+      continue;
+    }
+    shown = !line.startsWith(omit);
+    if (shown) side.push(`${line.slice(1)}\n`);
+  }
+  return side;
+}
+
+/**
+ * Whether a hunk states exactly what the file held before and after at the lines it
+ * names. Options such as -w can show a line as context that differs between the sides,
+ * and without context Git would then apply the hunk to a similar block elsewhere.
+ * Comparing contents accepts any diff algorithm or function context.
+ */
+function matchesContents(
+  session: DiffSession,
+  path: string,
+  header: string[],
+  hunk: ParsedPatch["hunks"][number],
+): boolean {
+  // The old side comes from Git's own id, since a rename or copy has another path there.
+  const oldId = header.join("\n").match(/^index ([0-9a-f]+)\.\./m)?.[1];
+  if (oldId == null) return false;
+  let oldText = "";
+  if (!/^0+$/.test(oldId)) {
+    const blob = spawnSync("git", ["-C", session.repoRoot, "cat-file", "blob", oldId], {
+      encoding: "latin1",
+      maxBuffer: Infinity,
+    });
+    if (blob.status !== 0) return false;
+    oldText = blob.stdout;
+  }
+  // The new side may exist only on disk, where line endings can differ from what Git
+  // compares. A diff with the whole file as context shows it after that conversion.
+  const wholeOptions = ["--text", "--no-textconv"];
+  if (getWriteDiffMode(session.diffArgs) === "cached") wholeOptions.push("--cached");
+  const whole = parsePatch(
+    getFileDiff(session.repoRoot, wholeOptions, path, "normal", "latin1", {
+      ...process.env,
+      GIT_DIFF_OPTS: "--unified=1000000000",
+    }),
+  ).hunks[0];
+  if (whole == null) return false;
+
+  const holds = (lines: string[], start: number, count: number, side: string[]) =>
+    side.length === count && lines.slice(start - 1, start - 1 + count).join("") === side.join("");
+  return (
+    holds(oldText.split(/(?<=\n)/), hunk.oldStart, hunk.oldCount, hunkSide(hunk, "+")) &&
+    holds(hunkSide(whole, "-"), hunk.newStart, hunk.newCount, hunkSide(hunk, "-"))
+  );
+}
+
 /**
  * The patch for the hunk the reviewer clicked. The client counts hunks on the
  * diff it displays, which may ignore whitespace; that filtered diff cannot be
@@ -290,22 +422,51 @@ function selectHunkPatch(
   whitespaceMode: DiffWhitespaceMode,
   hunkIndex: number,
   reverse: boolean,
-): string | null {
+  zeroContext: boolean,
+): Buffer | null {
   // A renamed file's hunks only exist when both sides are in the pathspec;
   // with the new path alone git reports a whole-file addition.
   const prevPath = session.files.find((file) => file.path === path)?.prevPath;
   const paths = prevPath != null && prevPath !== path ? [prevPath, path] : [path];
-  const exact = parsePatch(getFileDiff(session.repoRoot, session.diffArgs, paths, "normal"));
+  // Patch syntax is ASCII. Map each byte to one character so even non-UTF-8
+  // content round-trips unchanged when we encode the selected patch below.
+  // git apply strips one path component, regardless of the review's display prefixes.
+  const options = [...optionsOf(session.diffArgs), "--src-prefix=a/", "--dst-prefix=b/"];
+  // Text conversion changes line numbers, which are all that places a zero-context hunk.
+  const exactOptions = zeroContext ? [...options, "--no-textconv"] : options;
+  const exact = parsePatch(getFileDiff(session.repoRoot, exactOptions, paths, "normal", "latin1"));
   const displayed =
-    whitespaceMode === "normal"
+    whitespaceMode === "normal" && !zeroContext
       ? exact
-      : parsePatch(getFileDiff(session.repoRoot, session.diffArgs, paths, whitespaceMode));
+      : parsePatch(getFileDiff(session.repoRoot, options, paths, whitespaceMode, "latin1"));
   const target = displayed.hunks[hunkIndex];
   if (target == null) return null;
   const header = reverse
     ? contentOnlyHeader(exact.header)
     : exact.header.filter((line) => !/^(?:old|new) mode /.test(line));
-  if (displayed === exact) return `${[...header, ...target.lines].join("\n")}\n`;
+  const patchOf = (hunks: ParsedPatch["hunks"]) =>
+    Buffer.from(`${[...header, ...hunks.flatMap((hunk) => hunk.lines)].join("\n")}\n`, "latin1");
+  if (zeroContext) {
+    const selected = target.lines.join("\n");
+    if (
+      !exact.hunks.some((hunk) => hunk.lines.join("\n") === selected) ||
+      !matchesContents(session, path, exact.header, target)
+    ) {
+      throw new Error(
+        "The selected hunk differs from the raw patch. Show all whitespace changes and review without diff filters or text conversion.",
+      );
+    }
+    // Git looks for the hunk at its output line, which counts edits left out of this
+    // patch. Name the line it changes instead; an empty range names the line before.
+    const { oldStart, oldCount, newStart, newCount } = target;
+    const line = reverse ? newStart + Number(newCount === 0) : oldStart + Number(oldCount === 0);
+    target.lines[0] = target.lines[0]!.replace(
+      reverse ? /-\d+/ : /\+\d+/,
+      (sign) => sign[0]! + line,
+    );
+    return patchOf([target]);
+  }
+  if (displayed === exact) return patchOf([target]);
   const overlaps = (a: ParsedPatch["hunks"][number], b: ParsedPatch["hunks"][number]) =>
     a.oldStart < b.oldEnd && b.oldStart < a.oldEnd;
   const hunks = exact.hunks.filter((hunk) => overlaps(hunk, target));
@@ -318,7 +479,7 @@ function selectHunkPatch(
       "This hunk shares lines with another hunk once whitespace changes are included. Show all whitespace changes to act on it.",
     );
   }
-  return `${[...header, ...hunks.flatMap((hunk) => hunk.lines)].join("\n")}\n`;
+  return patchOf(hunks);
 }
 
 export function readImageSide(

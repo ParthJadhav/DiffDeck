@@ -19,7 +19,7 @@ const VALUE_OPTIONS = new Set(
   ).split(" "),
 );
 
-function isOptionValue(diffArgs: readonly string[], index: number): boolean {
+export function isOptionValue(diffArgs: readonly string[], index: number): boolean {
   return (
     index > 0 && VALUE_OPTIONS.has(diffArgs[index - 1]!) && !isOptionValue(diffArgs, index - 1)
   );
