@@ -4,7 +4,12 @@ import {
   createReviewSession,
   createReviewSessionIdentity,
   deleteReviewComment,
+<<<<<<< HEAD
   removeReviewComments,
+||||||| 499ab9b
+=======
+  mergeReviewSession,
+>>>>>>> 7fa21a3e665c8b679fa381df886be4a85039ed67
   parseReviewSession,
   reconcileReviewSession,
   reconcileCommentAnchors,
@@ -74,20 +79,30 @@ export function useReviewSession(
   const [state, setState] = useState<ReviewSessionState>(() =>
     readStoredSession(identity, snapshot, autoCollapsedPaths, preferredSelectedPath),
   );
+  // What this tab last read from or wrote to storage; saves add only later changes.
+  const savedRef = useRef(state);
 
   useEffect(() => {
-    setState((current) => {
-      if (current.identity !== identity) {
-        return readStoredSession(identity, snapshotRef.current, autoCollapsedRef.current);
-      }
-      return reconcileReviewSession(current, snapshotRef.current, autoCollapsedRef.current);
-    });
+    if (savedRef.current.identity !== identity) {
+      savedRef.current = readStoredSession(identity, snapshotRef.current, autoCollapsedRef.current);
+      setState(savedRef.current);
+      return;
+    }
+    setState((current) =>
+      reconcileReviewSession(current, snapshotRef.current, autoCollapsedRef.current),
+    );
   }, [identity, snapshot.snapshotId]);
 
   useEffect(() => {
     if (typeof window === "undefined" || state.identity !== identity) return;
+    // The effect above is about to move this state to the new snapshot.
+    if (state.snapshotId !== snapshotRef.current.snapshotId) return;
     try {
-      window.localStorage.setItem(identity, serializeReviewSession(state));
+      // Another tab may have saved since; add this tab's changes to its work.
+      const stored = window.localStorage.getItem(identity);
+      const next = mergeReviewSession(stored, savedRef.current, state, snapshotRef.current);
+      window.localStorage.setItem(identity, serializeReviewSession(next));
+      savedRef.current = state;
     } catch {
       // Review state remains usable in memory if storage is unavailable or full.
     }
@@ -158,9 +173,22 @@ export function useReviewSession(
   }, []);
 
   const clearComments = useCallback(() => {
+<<<<<<< HEAD
     setState((current) =>
       removeReviewComments(current, new Set(current.commentExports.map((comment) => comment.id))),
     );
+||||||| 499ab9b
+    setState((current) => ({ ...current, inlineDrafts: {}, commentExports: [] }));
+=======
+    // Count notes from other tabs as seen, so the save removes them too.
+    const { inlineDrafts, commentExports } = readStoredSession(
+      savedRef.current.identity,
+      snapshotRef.current,
+      autoCollapsedRef.current,
+    );
+    savedRef.current = { ...savedRef.current, inlineDrafts, commentExports };
+    setState((current) => ({ ...current, inlineDrafts: {}, commentExports: [] }));
+>>>>>>> 7fa21a3e665c8b679fa381df886be4a85039ed67
   }, []);
 
   const removeCommentsByStatus = useCallback((status: "resolved" | "stale") => {
@@ -176,6 +204,12 @@ export function useReviewSession(
   }, []);
 
   const resetReview = useCallback(() => {
+    // Count work from other tabs as seen, so the save removes it too.
+    savedRef.current = readStoredSession(
+      savedRef.current.identity,
+      snapshotRef.current,
+      autoCollapsedRef.current,
+    );
     setState(createReviewSession(snapshotRef.current, autoCollapsedRef.current));
   }, []);
 

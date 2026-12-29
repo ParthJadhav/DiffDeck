@@ -223,7 +223,9 @@ test("session and preference failures keep a clear recovery path", async ({
   await page.reload();
   await expect(page.getByRole("alert")).toContainText("Repository is temporarily unavailable.");
   await page.unroute("**/api/session**");
+  const retryRequest = page.waitForRequest("**/api/session**");
   await page.getByRole("button", { name: "Retry session" }).click();
+  expect(new URL((await retryRequest).url()).searchParams.get("refresh")).toBe("1");
   await expect(page.getByRole("main")).toBeVisible();
   await expect(page.locator('[data-file-path][aria-current="location"]')).toBeVisible();
 
