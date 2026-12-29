@@ -150,7 +150,17 @@ export async function startServer(
   });
 
   app.get("/api/session", (request, response) => {
-    const session = request.query.refresh === "1" ? source.refresh() : source.current();
+    const current = source.current();
+    const session = request.query.refresh === "1" ? source.refresh() : current;
+    if (options.watch && session.snapshotId !== current.snapshotId) {
+      // The requesting tab gets this snapshot in the response. A watch reload
+      // there would supersede the refresh while it is still in flight.
+      const { clientId } = request.query;
+      const watchers = [...eventClients].filter(
+        (client) => typeof clientId !== "string" || client.req.query.clientId !== clientId,
+      );
+      notifySnapshot(watchers, { snapshotId: session.snapshotId, reason: "watch" });
+    }
     response.json(serializeSession(source, session, options));
   });
 
@@ -471,16 +481,12 @@ export async function startServer(
   };
 }
 
-function notifyClients(
-  clients: ReadonlySet<express.Response>,
-  event: string,
-  payload: unknown,
-): void {
+function notifyClients(clients: Iterable<express.Response>, event: string, payload: unknown): void {
   for (const client of clients) {
     client.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
   }
 }
 
-function notifySnapshot(clients: ReadonlySet<express.Response>, event: SnapshotEvent): void {
+function notifySnapshot(clients: Iterable<express.Response>, event: SnapshotEvent): void {
   notifyClients(clients, "snapshot", event);
 }

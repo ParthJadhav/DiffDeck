@@ -9,6 +9,7 @@ export interface UseSessionResult {
   refreshing: boolean;
   error: string | null;
   revision: number;
+  retry: () => void;
   refresh: () => void;
   reload: () => void;
   setWhitespaceMode: (mode: DiffWhitespaceMode) => Promise<void>;
@@ -80,8 +81,15 @@ export function useSession(): UseSessionResult {
     }
   }, []);
 
+  // Opening the page shows the server's snapshot; reloading it reads Git again.
   useEffect(() => {
-    void loadSession(true, false);
+    const [navigation] = performance.getEntriesByType("navigation");
+    const opened = (navigation as PerformanceNavigationTiming | undefined)?.type === "navigate";
+    void loadSession(true, !opened);
+  }, [loadSession]);
+
+  const retry = useCallback(() => {
+    void loadSession(true, true);
   }, [loadSession]);
 
   const refresh = useCallback(() => {
@@ -121,6 +129,7 @@ export function useSession(): UseSessionResult {
     refreshing: activity.refreshing,
     error,
     revision,
+    retry,
     refresh,
     reload,
     setError,

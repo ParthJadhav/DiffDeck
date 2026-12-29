@@ -57,10 +57,16 @@ function postJson(body: unknown, init?: RequestInit): RequestInit {
   };
 }
 
+// Identify this page across refresh requests and watch reconnects.
+const clientId = crypto.getRandomValues(new Uint32Array(4)).join("-");
+
 export const api = {
   session: (rebuild: boolean) => {
     const params = new URLSearchParams({ t: String(Date.now()) });
-    if (rebuild) params.set("refresh", "1");
+    if (rebuild) {
+      params.set("refresh", "1");
+      params.set("clientId", clientId);
+    }
     return request<SessionPayload>(`/api/session?${params.toString()}`);
   },
   setWhitespaceMode: (whitespaceMode: DiffWhitespaceMode) =>
@@ -89,5 +95,5 @@ export const api = {
   sendReviewPacket: (packetJson: string) =>
     request<unknown>("/api/review-packet", postJson(packetJson)),
   reviewPacketDownloadUrl: () => withCapabilityToken("/api/review-packet/download"),
-  eventsUrl: () => withCapabilityToken("/api/events"),
+  eventsUrl: () => withCapabilityToken(`/api/events?clientId=${clientId}`),
 };

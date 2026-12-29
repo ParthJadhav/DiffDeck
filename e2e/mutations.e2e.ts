@@ -131,6 +131,130 @@ test("watch events offer manual refresh and honor the auto-refresh setting", asy
   }
 });
 
+test("a watching tab refreshing last preserves notes saved in another tab", async ({
+  context,
+  page,
+}) => {
+  const fixture = createRepo(
+    { "edited.txt": "before\n", "reviewed.txt": "before\n" },
+    { "edited.txt": "first edit\n", "reviewed.txt": "review this\n" },
+  );
+  const server = await launchDiffdeck(fixture.repo, ["--watch", "--watch-interval", "60000"]);
+  const watcher = await context.newPage();
+  try {
+    await context.addInitScript(() =>
+      localStorage.setItem("diffdeck.settings.autoRefresh", "true"),
+    );
+    await page.goto(server.baseURL);
+    const reviewed = page.locator('[data-file-path="reviewed.txt"]');
+    await expect(reviewed.getByText("review this")).toBeVisible();
+    await watcher.goto(server.baseURL);
+    await expect(watcher.getByText("first edit", { exact: true })).toBeVisible();
+
+    await (await openLineComposer(reviewed)).fill("Keep this note");
+    await reviewed.getByRole("button", { name: "Comment", exact: true }).click();
+    await expect(reviewed.getByText("Keep this note")).toBeVisible();
+
+    // Make the stale tab apply its cached response after the author has refreshed.
+    await watcher.route("**/api/session**", async (route) => {
+      await page.getByText("second edit", { exact: true }).waitFor();
+      await route.continue();
+    });
+    writeRepoFile(fixture.repo, "edited.txt", "second edit\n");
+    await page.getByRole("button", { name: "Refresh diff" }).click();
+    await expect(watcher.getByText("second edit", { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(reviewed.getByText("Keep this note")).toBeVisible();
+  } finally {
+    await watcher.close();
+    await page.goto("about:blank");
+    await server.stop();
+    fixture.cleanup();
+  }
+});
+
+test("tabs reviewing the same diff keep each other's notes and progress", async ({
+  context,
+  page,
+}) => {
+  const fixture = createRepo(
+    { "edited.txt": "before\n", "reviewed.txt": "before\n" },
+    { "edited.txt": "first edit\n", "reviewed.txt": "review this\n" },
+  );
+  const server = await launchDiffdeck(fixture.repo);
+  const other = await context.newPage();
+  const reviewed = page.locator('[data-file-path="reviewed.txt"]');
+  try {
+    await page.goto(server.baseURL);
+    await expect(reviewed.getByText("review this")).toBeVisible();
+    await other.goto(server.baseURL);
+    await expect(other.getByText("first edit", { exact: true })).toBeVisible();
+
+    await (await openLineComposer(reviewed)).fill("Keep this note");
+    await reviewed.getByRole("button", { name: "Comment", exact: true }).click();
+    await expect(reviewed.getByText("Keep this note")).toBeVisible();
+    // This tab loaded before the note existed.
+    await other
+      .locator('[data-file-path="reviewed.txt"]')
+      .getByRole("button", { name: "Mark reviewed.txt viewed" })
+      .click();
+    await expect(other.getByLabel("1 of 2 files viewed")).toBeVisible();
+
+    writeRepoFile(fixture.repo, "edited.txt", "second edit\n");
+    await page.getByRole("button", { name: "Refresh diff" }).click();
+    await expect(page.getByText("second edit", { exact: true })).toBeVisible();
+    await expect(reviewed.getByText("Keep this note")).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByText("second edit", { exact: true })).toBeVisible();
+    await expect(page.getByLabel("1 of 2 files viewed")).toBeVisible();
+    await page.getByRole("tab", { name: /^Notes/ }).click();
+    await expect(page.locator("[data-note-id]")).toContainText("Keep this note");
+  } finally {
+    await other.close();
+    await page.goto("about:blank");
+    await server.stop();
+    fixture.cleanup();
+  }
+});
+
+test("browser reload reads edits without watch and keeps review progress", async ({
+  diagnostics,
+  page,
+}) => {
+  void diagnostics;
+  const fixture = createRepo(
+    { "edited.txt": "before\n", "reviewed.txt": "before\n" },
+    { "edited.txt": "first edit\n", "reviewed.txt": "review this\n" },
+  );
+  const server = await launchDiffdeck(fixture.repo);
+  const edited = page.locator('[data-file-path="edited.txt"]');
+  const reviewed = page.locator('[data-file-path="reviewed.txt"]');
+  try {
+    await page.goto(`${server.baseURL}/`);
+    await expect(edited.getByText("first edit", { exact: true })).toBeVisible();
+    await (await openLineComposer(reviewed)).fill("Keep this note");
+    await reviewed.getByRole("button", { name: "Comment", exact: true }).click();
+    await expect(reviewed.getByText("Keep this note")).toBeVisible();
+    await reviewed.getByRole("button", { name: "Mark reviewed.txt viewed" }).click();
+    await expect(page.getByLabel("1 of 2 files viewed")).toBeVisible();
+
+    writeRepoFile(fixture.repo, "edited.txt", "second edit\n");
+    await page.reload();
+    await expect(edited.getByText("second edit", { exact: true })).toBeVisible();
+    await expect(edited.getByText("first edit", { exact: true })).toHaveCount(0);
+    await expect(
+      reviewed.getByRole("button", { name: "Mark reviewed.txt unviewed" }),
+    ).toBeVisible();
+    await page.getByRole("tab", { name: /^Notes/ }).click();
+    await expect(page.locator("[data-note-id]")).toContainText("Keep this note");
+  } finally {
+    await page.goto("about:blank");
+    await server.stop();
+    fixture.cleanup();
+  }
+});
+
 test("a refresh loads only the file that changed", async ({ diagnostics, page }) => {
   void diagnostics;
   const paths = ["kept-a.txt", "edited.txt", "kept-b.txt"];
@@ -174,7 +298,7 @@ test("a change made while the watch connection is down is noticed on reconnect",
   try {
     // Hold the first connection back until the repository has already changed.
     let connections = 0;
-    await page.route("**/api/events", async (route) => {
+    await page.route("**/api/events*", async (route) => {
       connections += 1;
       if (connections === 1) {
         writeRepoFile(fixture.repo, "watch.txt", "one\ntwo changed\nmissed\n");

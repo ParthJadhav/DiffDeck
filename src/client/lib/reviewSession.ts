@@ -267,6 +267,134 @@ export function reconcileReviewSession(
   };
 }
 
+/**
+ * What to save when tabs share one stored review: the stored copy plus whatever
+ * this tab changed since `previous`, the state it last read or saved. Everything else
+ * another tab saved is kept, even though this tab may never have shown it.
+ * A tab on another snapshot can only leave out viewed marks and file drafts that
+ * do not fit its diff; anything else missing from its save was removed.
+ */
+export function mergeReviewSession(
+  raw: string | null,
+  previous: ReviewSessionState,
+  current: ReviewSessionState,
+  snapshot: ReviewSessionSnapshot,
+): ReviewSessionState {
+  const origin = readStoredOrigin(raw);
+  if (raw == null || origin == null) return current;
+  if (raw === serializeReviewSession(previous)) return current;
+  const stored = parseReviewSession(raw, snapshot);
+  const before = reconcileReviewSession(previous, snapshot);
+
+  const ownComments = new Map(current.commentExports.map((comment) => [comment.id, comment]));
+  const comments = new Map(
+    stored.commentExports.map((comment) => {
+      const own = ownComments.get(comment.id);
+      // Only a save from this snapshot knows where the note belongs in this diff.
+      return own == null || origin.snapshotId === current.snapshotId
+        ? [comment.id, comment]
+        : [comment.id, { ...own, body: comment.body, intent: comment.intent }];
+    }),
+  );
+  const drafts = applyChanges(
+    draftsById(stored.inlineDrafts),
+    draftsById(before.inlineDrafts),
+    draftsById(current.inlineDrafts),
+  );
+  for (const [id, change] of changedEntries(
+    new Map(before.commentExports.map((comment) => [comment.id, comment])),
+    ownComments,
+  )) {
+    if (change.after == null) {
+      comments.delete(id);
+      // An edit another tab left open goes with its note.
+      drafts.delete(id);
+    } else if (change.before == null) comments.set(id, change.after);
+    else {
+      const fields = Object.fromEntries(
+        [
+          ...changedEntries(
+            new Map(Object.entries(change.before)),
+            new Map(Object.entries(change.after)),
+          ),
+        ].map(([key, value]) => [key, value.after]),
+      );
+      const saved = comments.get(id);
+      if (saved != null) comments.set(id, { ...saved, ...fields });
+      // Re-anchoring must not bring back a note that another tab deleted.
+      else if ("body" in fields || "intent" in fields) comments.set(id, change.after);
+    }
+  }
+
+  const inlineDrafts: Record<string, ReviewAnnotation[]> = {};
+  for (const { path, draft } of drafts.values()) (inlineDrafts[path] ??= []).push(draft);
+
+  const summaryChanged =
+    JSON.stringify(before.reviewSummary) !== JSON.stringify(current.reviewSummary);
+  const viewed = (state: ReviewSessionState) =>
+    new Map(state.viewedPaths.map((path) => [path, true]));
+  const viewedPaths = applyChanges(viewed(stored), viewed(before), viewed(current));
+  for (const path of current.viewedPaths) {
+    if (origin.fileIdentities[path] !== current.fileIdentities[path]) viewedPaths.set(path, true);
+  }
+  const fileCommentDrafts = applyChanges(
+    new Map(Object.entries(stored.fileCommentDrafts)),
+    new Map(Object.entries(before.fileCommentDrafts)),
+    new Map(Object.entries(current.fileCommentDrafts)),
+  );
+  for (const [path, draft] of Object.entries(current.fileCommentDrafts)) {
+    if (!Object.hasOwn(origin.fileIdentities, path)) fileCommentDrafts.set(path, draft);
+  }
+  return {
+    ...current,
+    commentExports: [...comments.values()],
+    inlineDrafts,
+    fileCommentDrafts: Object.fromEntries(fileCommentDrafts),
+    reviewSummary: summaryChanged ? current.reviewSummary : stored.reviewSummary,
+    viewedPaths: sortedStrings(viewedPaths.keys()),
+  };
+}
+
+/** The snapshot a stored review was saved from, before it is reconciled to this one. */
+function readStoredOrigin(raw: string | null) {
+  try {
+    const { snapshotId, fileIdentities } = JSON.parse(raw ?? "null") as Record<string, unknown>;
+    return { snapshotId, fileIdentities: sanitizeStringRecord(fileIdentities) };
+  } catch {
+    return null;
+  }
+}
+
+function draftsById(inlineDrafts: Readonly<Record<string, ReviewAnnotation[]>>) {
+  return new Map(
+    Object.entries(inlineDrafts).flatMap(([path, rows]) =>
+      rows.map((draft) => [draft.metadata.id, { path, draft }] as const),
+    ),
+  );
+}
+
+function changedEntries<T>(before: ReadonlyMap<string, T>, after: ReadonlyMap<string, T>) {
+  const changes = new Map<string, { before?: T; after?: T }>();
+  for (const key of new Set([...before.keys(), ...after.keys()])) {
+    const change = { before: before.get(key), after: after.get(key) };
+    if (JSON.stringify(change.before) !== JSON.stringify(change.after)) changes.set(key, change);
+  }
+  return changes;
+}
+
+function applyChanges<T>(
+  stored: ReadonlyMap<string, T>,
+  before: ReadonlyMap<string, T>,
+  after: ReadonlyMap<string, T>,
+): Map<string, T> {
+  const next = new Map(stored);
+  for (const [key, change] of changedEntries(before, after)) {
+    if (change.after === undefined) next.delete(key);
+    else next.set(key, change.after);
+  }
+  return next;
+}
+
 export function updateReviewPathSet(
   values: readonly string[],
   path: string,

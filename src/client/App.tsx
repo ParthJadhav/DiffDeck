@@ -48,8 +48,17 @@ import { workerFactory } from "./workerFactory.js";
 const lineDiffType = "word-alt" as const;
 
 export function App() {
-  const { session, loading, refreshing, error, revision, refresh, reload, setWhitespaceMode } =
-    useSession();
+  const {
+    session,
+    loading,
+    refreshing,
+    error,
+    revision,
+    retry,
+    refresh,
+    reload,
+    setWhitespaceMode,
+  } = useSession();
 
   if (loading) {
     return <ShellState>Loading diff session…</ShellState>;
@@ -60,7 +69,7 @@ export function App() {
       <ShellState variant="error">
         <div className="space-y-3">
           <p>{error}</p>
-          <Button onClick={reload} size="sm" variant="outline">
+          <Button onClick={retry} size="sm" variant="outline">
             Retry session
           </Button>
         </div>

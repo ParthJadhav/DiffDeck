@@ -2157,6 +2157,66 @@ describe("response compression", () => {
 });
 
 describe("git diff source", () => {
+  test("a session refresh announces edits to connected watchers before the next poll", async () => {
+    const repo = createWritableRepo();
+    const source = gitSource(repo);
+    const server = await startServer(source, 0, "127.0.0.1", {
+      watch: true,
+      watchInterval: 60_000,
+    });
+    servers.push(server);
+    const events = await fetch(`${server.url}api/events`, { signal: AbortSignal.timeout(2000) });
+    const reader = events.body!.getReader();
+    const decoder = new TextDecoder();
+    try {
+      expect(decoder.decode((await reader.read()).value)).toContain("event: ready");
+      writeFileSync(join(repo, "a.txt"), "edited before poll\n");
+      const response = await fetch(`${server.url}api/session?refresh=1`);
+      const { snapshotId } = (await response.json()) as SessionPayload;
+      expect(await source.poll()).toBeNull();
+      const event = decoder.decode((await reader.read()).value);
+      expect(event).toContain("event: snapshot");
+      expect(event).toContain(JSON.stringify({ snapshotId, reason: "watch" }));
+    } finally {
+      await reader.cancel();
+    }
+  });
+
+  test("a watching tab receives another tab's refresh but not its own", async () => {
+    let current = createSession("initial");
+    const source = fakeSource(current, {
+      current: () => current,
+      refresh: () => {
+        current = createSession(current.snapshotId);
+        return current;
+      },
+    });
+    const server = await startServer(source, 0, "127.0.0.1", {
+      watch: true,
+      watchInterval: 60_000,
+    });
+    servers.push(server);
+    const events = await fetch(`${server.url}api/events?clientId=a`, {
+      signal: AbortSignal.timeout(2000),
+    });
+    const reader = events.body!.getReader();
+    const decoder = new TextDecoder();
+    try {
+      expect(decoder.decode((await reader.read()).value)).toContain("event: ready");
+      const refresh = async (clientId: string) => {
+        const response = await fetch(`${server.url}api/session?refresh=1&clientId=${clientId}`);
+        return (await response.json()) as SessionPayload;
+      };
+      const own = await refresh("a");
+      const other = await refresh("b");
+      const event = decoder.decode((await reader.read()).value);
+      expect(event).not.toContain(JSON.stringify(own.snapshotId));
+      expect(event).toContain(JSON.stringify(other.snapshotId));
+    } finally {
+      await reader.cancel();
+    }
+  });
+
   test("a refresh reports files created since startup without announcing a new diff", async () => {
     const repo = createWritableRepo();
     const source = gitSource(repo);
