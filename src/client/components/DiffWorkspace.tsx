@@ -29,11 +29,8 @@ import {
   type ThemeChoice,
 } from "../lib/constants.js";
 import { api } from "../lib/api.js";
-import {
-  focusRenderedReviewNote,
-  retryUntilRendered,
-  scrollToRenderedDiffLine,
-} from "../lib/diffDom.js";
+import { focusRenderedReviewNote, scrollToRenderedDiffLine } from "../lib/diffDom.js";
+import { retryUntilRendered } from "../lib/renderRetry.js";
 import { emitAppEvent, onAppEvent, type LineLocation } from "../lib/appEvents.js";
 import { readDiffLocation } from "../lib/deepLink.js";
 import { getHunkTargets } from "../lib/hunkNavigation.js";
@@ -151,7 +148,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
     let cancelPending = () => {};
     const unsubscribe = onAppEvent("navigate-line", (location) => {
       cancelPending();
-      cancelPending = retryUntilRendered(() => scrollToRenderedDiffLine(location));
+      cancelPending = retryUntilRendered(location.path, () => scrollToRenderedDiffLine(location));
     });
     return () => {
       cancelPending();
@@ -163,7 +160,7 @@ export function DiffWorkspace(props: DiffWorkspaceProps) {
     let cancelPending = () => {};
     const unsubscribe = onAppEvent("focus-note", (note) => {
       cancelPending();
-      cancelPending = retryUntilRendered(() => focusRenderedReviewNote(note));
+      cancelPending = retryUntilRendered(note.path, () => focusRenderedReviewNote(note));
     });
     return () => {
       cancelPending();
