@@ -416,9 +416,16 @@ test("a review summary hands off alone, survives reload, clears, and joins notes
   expect((await terminal).postDataJSON()).toMatchObject({
     summary: "Looks good. No changes needed.",
   });
+  await page.getByText("Preview exact packet").click();
+  await page.getByRole("button", { name: "JSON", exact: true }).click();
+  const preview = await page.getByLabel("Exact json review packet").textContent();
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download review packet as JSON" }).click();
-  const text = (await (await (await download).createReadStream()).toArray()).join("");
+  const saved = await download;
+  expect(saved.url()).toMatch(/^blob:/);
+  const text = await readFile(await saved.path(), "utf8");
+  expect(text).toBe(preview);
+  await page.getByText("Preview exact packet").click();
   expect(JSON.parse(text)).toMatchObject({ summary: "Looks good. No changes needed.", version: 2 });
 
   await page.getByRole("button", { name: "Clear review summary" }).click();

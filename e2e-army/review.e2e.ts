@@ -1,4 +1,4 @@
-import { test } from "@e2e-dev/web";
+import { test, type Browser } from "@e2e-dev/web";
 import { expect } from "e2e";
 
 test.beforeEach(async ({ app, screen, browser }) => {
@@ -80,6 +80,28 @@ test("line notes submit by chord, edit, persist, and delete", async ({ screen, b
   await expect(file.getByText("Revised contract note")).toBeHidden();
 });
 
+// waitForDownload exposes the filename and a runner-relative artifact path.
+// Read the exact URL clicked by the app while the blob is still available.
+async function downloadPacket(browser: Browser, trigger: () => Promise<void>) {
+  await browser.evaluate(() => {
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      HTMLAnchorElement.prototype.click = click;
+      document.documentElement.dataset.downloadUrl = this.href;
+      click.call(this);
+    };
+    return true;
+  });
+  const download = await browser.waitForDownload(trigger);
+  expect(download.suggestedFilename).toMatch(/^diffdeck-review-.+\.json$/);
+  const json = await browser.evaluate(async () => {
+    const url = document.documentElement.dataset.downloadUrl;
+    if (!url?.startsWith("blob:")) throw new Error("Expected a local packet download");
+    return (await fetch(url)).text();
+  });
+  return JSON.parse(json);
+}
+
 test("file notes export exact valid JSON with repository and comment context", async ({
   screen,
   browser,
@@ -90,24 +112,9 @@ test("file notes export exact valid JSON with repository and comment context", a
     .getByRole("textbox", "File-level note for src/app.ts")
     .fill('Quote "newline"\nsecond line ✓');
   await screen.getByRole("button", "Add note").tap();
-  let postedPacket = "";
-  await browser.route("**/api/review-packet/download", async (route) => {
-    postedPacket = route.request.postData ?? "";
-    await route.continue();
-  });
-  const download = await browser.waitForDownload(() =>
+  const packet = await downloadPacket(browser, () =>
     screen.getByRole("button", "Download review packet as JSON").tap(),
   );
-  const packet = JSON.parse(
-    await (
-      await fetch(new URL("/api/review-packet/download", await browser.url()), {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: postedPacket,
-      })
-    ).text(),
-  );
-  expect(download.suggestedFilename).toMatch(/^diffdeck-review-.+\.json$/);
   expect(packet.version).toBe(2);
   expect(JSON.stringify(packet)).toContain("src/app.ts");
   expect(packet.comments[0].body).toBe('Quote "newline"\nsecond line ✓');
@@ -138,16 +145,10 @@ test("clipboard rejection leaves review notes available for download", async ({
   });
   await screen.getByRole("button", "Copy 1 note for agent").tap();
   await expect(screen.getByText(/Unable to copy/).first()).toBeVisible();
-  let postedPacket = "";
-  await browser.route("**/api/review-packet/download", async (route) => {
-    postedPacket = route.request.postData ?? "";
-    await route.continue();
-  });
-  const download = await browser.waitForDownload(() =>
+  const packet = await downloadPacket(browser, () =>
     screen.getByRole("button", "Download review packet as JSON").tap(),
   );
-  expect(download.suggestedFilename).toMatch(/\.json$/);
-  expect(new URLSearchParams(postedPacket).get("packet")).toContain("Preserve this handoff");
+  expect(packet.comments[0].body).toBe("Preserve this handoff");
 });
 
 test("cancelling a note edit restores focus to its card and preserves the saved body", async ({
