@@ -6,6 +6,9 @@ All notable changes to DiffDeck. Versions follow [Semantic Versioning](https://s
 
 ### Fixed
 
+- **Notes that follow a moved line take their context with them.** After a refresh, the copied
+  heading pointed to the new line while the excerpt kept the old text and line numbers. Both now
+  show the current diff.
 - **Resolved and stale notes are marked in the Markdown handoff.** They used to read as active
   requests. They now carry `[resolved, no change needed]` or `[stale, may be outdated]`; every note
   is still included, and open notes and the JSON packet are unchanged.
