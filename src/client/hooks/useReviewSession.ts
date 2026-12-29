@@ -4,12 +4,8 @@ import {
   createReviewSession,
   createReviewSessionIdentity,
   deleteReviewComment,
-<<<<<<< HEAD
-  removeReviewComments,
-||||||| 499ab9b
-=======
   mergeReviewSession,
->>>>>>> 7fa21a3e665c8b679fa381df886be4a85039ed67
+  removeReviewComments,
   parseReviewSession,
   reconcileReviewSession,
   reconcileCommentAnchors,
@@ -173,22 +169,19 @@ export function useReviewSession(
   }, []);
 
   const clearComments = useCallback(() => {
-<<<<<<< HEAD
-    setState((current) =>
-      removeReviewComments(current, new Set(current.commentExports.map((comment) => comment.id))),
-    );
-||||||| 499ab9b
-    setState((current) => ({ ...current, inlineDrafts: {}, commentExports: [] }));
-=======
-    // Count notes from other tabs as seen, so the save removes them too.
-    const { inlineDrafts, commentExports } = readStoredSession(
+    // Count notes from other tabs as seen, so the save removes them and their edits too.
+    const { commentExports } = readStoredSession(
       savedRef.current.identity,
       snapshotRef.current,
       autoCollapsedRef.current,
     );
-    savedRef.current = { ...savedRef.current, inlineDrafts, commentExports };
-    setState((current) => ({ ...current, inlineDrafts: {}, commentExports: [] }));
->>>>>>> 7fa21a3e665c8b679fa381df886be4a85039ed67
+    savedRef.current = { ...savedRef.current, commentExports };
+    setState((current) =>
+      removeReviewComments(
+        current,
+        new Set([...commentExports, ...current.commentExports].map((comment) => comment.id)),
+      ),
+    );
   }, []);
 
   const removeCommentsByStatus = useCallback((status: "resolved" | "stale") => {

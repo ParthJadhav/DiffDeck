@@ -296,12 +296,20 @@ export function mergeReviewSession(
         : [comment.id, { ...own, body: comment.body, intent: comment.intent }];
     }),
   );
+  const drafts = applyChanges(
+    draftsById(stored.inlineDrafts),
+    draftsById(before.inlineDrafts),
+    draftsById(current.inlineDrafts),
+  );
   for (const [id, change] of changedEntries(
     new Map(before.commentExports.map((comment) => [comment.id, comment])),
     ownComments,
   )) {
-    if (change.after == null) comments.delete(id);
-    else if (change.before == null) comments.set(id, change.after);
+    if (change.after == null) {
+      comments.delete(id);
+      // An edit another tab left open goes with its note.
+      drafts.delete(id);
+    } else if (change.before == null) comments.set(id, change.after);
     else {
       const fields = Object.fromEntries(
         [
@@ -318,11 +326,6 @@ export function mergeReviewSession(
     }
   }
 
-  const drafts = applyChanges(
-    draftsById(stored.inlineDrafts),
-    draftsById(before.inlineDrafts),
-    draftsById(current.inlineDrafts),
-  );
   const inlineDrafts: Record<string, ReviewAnnotation[]> = {};
   for (const { path, draft } of drafts.values()) (inlineDrafts[path] ??= []).push(draft);
 

@@ -323,11 +323,22 @@ test("clearing all notes clears another tab's notes but keeps its progress", () 
   const other = new Tab(first);
   const clearing = new Tab(first);
   fillReview(other);
+  other.act((review) =>
+    review.updateAnnotations("reviewed.txt", (rows) =>
+      rows.map((row) =>
+        row.metadata.id === "n"
+          ? { ...row, metadata: { ...row.metadata, kind: "comment-form", editing: true } }
+          : row,
+      ),
+    ),
+  );
+  expect(other.review.state.inlineDrafts["reviewed.txt"]).toHaveLength(2);
   clearing.act((review) => review.clearComments());
 
   const { state } = new Tab(first).review;
   expect(state.commentExports).toEqual([]);
-  expect(state.inlineDrafts).toEqual({});
+  // The open edit goes with its note; the comment still being written stays.
+  expect(state.inlineDrafts["reviewed.txt"]?.map(({ metadata }) => metadata.id)).toEqual(["draft"]);
   expect(state.fileCommentDrafts["reviewed.txt"]?.body).toBe("Half typed");
   expect(state.reviewSummary?.body).toBe("Overall");
   expect(state.viewedPaths).toEqual(["reviewed.txt"]);
