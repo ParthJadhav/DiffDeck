@@ -1,17 +1,8 @@
-import {
-  existsSync,
-  lstatSync,
-  mkdtempSync,
-  readFileSync,
-  readlinkSync,
-  realpathSync,
-  rmSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import type { FileDiffMetadata } from "@pierre/diffs";
-import { getFileDiff, LITERAL_PATHS } from "./git.js";
+import { getFileDiff, getRawDiff, LITERAL_PATHS } from "./git.js";
 import {
   imageMimeType,
   type DiffWhitespaceMode,
@@ -532,7 +523,7 @@ type ComparisonSides = { ok: true; before: Buffer; after: Buffer } | { ok: false
 
 /**
  * Both complete versions of a displayed file. Most reviews hold only the lines around
- * each change, so the versions come from the object ids Git printed for that diff.
+ * each change, so those are read again from the same diff with the whole file as context.
  */
 export function readComparisonSides(
   session: DiffSession,
@@ -545,147 +536,90 @@ export function readComparisonSides(
       after: Buffer.from(fileDiff.additionLines.join("")),
     };
   }
-  const { name, prevName, prevObjectId, newObjectId, mode, prevMode } = fileDiff;
   // Git prints no ids when only the name or the file mode changed.
-  if (prevObjectId == null || newObjectId == null) {
+  if (fileDiff.prevObjectId == null || fileDiff.newObjectId == null) {
     return { ok: false, error: "This file has no content changes to compare." };
   }
-  const before = readVersion(session, prevName ?? name, prevObjectId, prevMode ?? mode);
-  const after = before && readVersion(session, name, newObjectId, mode);
-  if (before == null || after == null) {
-    return {
+  return (
+    readWholeSides(session, fileDiff, fileDiff.prevObjectId, fileDiff.newObjectId) ?? {
       ok: false,
       error:
         "Structural comparison is unavailable because the complete file could not be loaded. Refresh in case it changed, then try again.",
-    };
-  }
-  return { ok: true, before, after };
+    }
+  );
 }
 
-function readVersion(
+/**
+ * Repeating the review's own diff leaves submodules, relative paths, filters and text
+ * conversion to Git. The object ids tell whether a file is still the version on display.
+ */
+function readWholeSides(
   session: DiffSession,
-  path: string,
-  objectId: string,
-  mode: string | undefined,
-): Buffer | null {
-  if (/^0+$/.test(objectId)) return Buffer.alloc(0);
-  const options = optionsOf(session.diffArgs);
-  const conversion = options.filter(
-    (option, index) => /^--(?:no-)?textconv$/.test(option) && !isOptionValue(options, index),
-  );
-  for (const folder of repositoryFolders(session.repoRoot, path)) {
-    // Git never converts links, and does not pass --no-textconv on to submodules.
-    const textconv = mode !== "120000" && (folder !== "." || conversion.at(-1) !== "--no-textconv");
-    const root = join(session.repoRoot, folder);
-    const contents = readObject(root, relative(folder, path), objectId, textconv);
-    if (contents != null) return contents;
+  { name, prevName = name }: FileDiffMetadata,
+  oldId: string,
+  newId: string,
+): ComparisonSides | null {
+  const shownArgs = session.headPaths.has(name) ? headDiffArgs(session.diffArgs) : session.diffArgs;
+  const options = [...withoutOmissions(optionsOf(shownArgs)), "--text"];
+  const pathspecs = shownArgs.slice(optionsOf(shownArgs).length);
+  // Unlike -U, the environment also reaches the diffs Git runs inside submodules.
+  const env = { ...process.env, GIT_DIFF_OPTS: "--unified=1000000000" };
+  const attempts = [
+    () => getFileDiff(session.repoRoot, options, [prevName, name], "normal", "latin1", env),
+    // Git finds no file in a submodule, or in a --relative folder, by its displayed path.
+    () => getRawDiff(session.repoRoot, [...options, ...pathspecs], "normal", "latin1", env),
+  ];
+  for (const attempt of attempts) {
+    try {
+      const patches = attempt()
+        .split(/(?<=\n)(?=diff --)/)
+        .filter((patch) => patch.startsWith("diff --git "))
+        .map(parsePatch);
+      // A file replaced by a link has one patch for each side.
+      const before = wholeSide(patches, oldId, "-");
+      const after = wholeSide(patches, newId, "+");
+      if (before != null && after != null) return { ok: true, before, after };
+    } catch {
+      // Git can refuse one form of the diff, or print more than fits in memory.
+    }
   }
   return null;
 }
 
-/**
- * Folders whose repository can hold a displayed file, innermost first. Files in a submodule
- * are stored there, unless they date from before the folder became a submodule.
- */
-function repositoryFolders(repoRoot: string, path: string): string[] {
-  const folders: string[] = [];
-  for (let folder = dirname(path); folder !== "."; folder = dirname(folder)) {
-    if (
-      existsSync(join(repoRoot, folder, ".git")) &&
-      resolveAuthorizedPath(repoRoot, folder) != null
-    ) {
-      folders.push(folder);
+/** The version with this object id, from patches that have the whole file as context. */
+function wholeSide(patches: ParsedPatch[], objectId: string, sign: "-" | "+"): Buffer | null {
+  if (/^0+$/.test(objectId)) return Buffer.alloc(0);
+  for (const { header, hunks } of patches) {
+    const ids = header.join("\n").match(/^index ([0-9a-f]+)\.\.([0-9a-f]+)/m);
+    if (ids?.[sign === "-" ? 1 : 2] !== objectId) continue;
+    const hunk = hunks[0];
+    if (hunk == null) {
+      // Only adding or deleting an empty file leaves a text patch without lines.
+      const isEmpty = /^0+$/.test(ids[sign === "-" ? 2 : 1]!);
+      if (isEmpty && !header.some((line) => line.startsWith("Binary files "))) {
+        return Buffer.alloc(0);
+      }
+      continue;
     }
+    const count = sign === "-" ? hunk.oldCount : hunk.newCount;
+    // A line about the next submodule can follow the patch.
+    const lines = hunkSide(hunk, sign === "-" ? "+" : "-").slice(0, count);
+    if (lines.length === count) return Buffer.from(lines.join(""), "latin1");
   }
-  return [...folders, "."];
+  return null;
 }
 
-function readObject(
-  repoRoot: string,
-  path: string,
-  objectId: string,
-  textconv: boolean,
-): Buffer | null {
-  const git = (args: string[], input?: Buffer) =>
-    spawnSync("git", ["-C", repoRoot, ...args], { input, maxBuffer: Infinity });
-  const blob = git([
-    "cat-file",
-    ...(textconv ? ["--textconv", `--path=${path}`] : ["blob"]),
-    objectId,
-  ]);
-  if (blob.status === 0) return blob.stdout;
-
-  // Git computes an id for a working file without storing its contents. The file on
-  // disk is that version only while it still has the same id.
-  try {
-    // Check the folder, not the file: a link is compared by its text, wherever it points.
-    if (resolveAuthorizedPath(repoRoot, dirname(path)) == null) return null;
-    const target = resolve(repoRoot, path);
-    const stats = lstatSync(target);
-    const isLink = stats.isSymbolicLink();
-    if (!isLink && !stats.isFile()) return null;
-    const contents = isLink ? readlinkSync(target, { encoding: "buffer" }) : readFileSync(target);
-    // Try the exact bytes first: a diff keeps CRLF endings the indexed file already has,
-    // while hash-object with a path always converts them.
-    const hash = git(["hash-object", "--stdin"], contents);
-    const isExact = hash.status === 0 && hash.stdout.toString().startsWith(objectId);
-    const stored = isExact
-      ? contents
-      : isLink
-        ? null
-        : convertToStoredForm(repoRoot, path, contents, objectId);
-    if (stored == null || !textconv) return stored;
-
-    // Git converts only stored objects on request, so run the file's textconv command
-    // the way git diff does: in a shell at the repository root, with the path added.
-    const attribute = git(["check-attr", "-z", "diff", "--", path])
-      .stdout.toString()
-      .split("\0")[2];
-    const driver = attribute === "unspecified" ? "default" : attribute;
-    const command = git(["config", "--get", `diff.${driver}.textconv`])
-      .stdout.toString()
-      .trim();
-    if (command === "") return stored;
-    const converted = spawnSync("sh", ["-c", `${command} "$@"`, command, path], {
-      cwd: repoRoot,
-      maxBuffer: Infinity,
-    });
-    return converted.status === 0 ? converted.stdout : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * A working file as Git would store it, after clean filters, line ending and encoding
- * changes, or null when that is not the given object. A diff shows this form, so for a
- * Git LFS file it is the pointer. The object goes to a temporary folder because Git can
- * only print the result once it is written, and viewing must not add to the repository.
- */
-function convertToStoredForm(
-  repoRoot: string,
-  path: string,
-  contents: Buffer,
-  objectId: string,
-): Buffer | null {
-  const objects = mkdtempSync(join(tmpdir(), "diffdeck-objects-"));
-  try {
-    const git = (args: string[], input?: Buffer) =>
-      spawnSync("git", ["-C", repoRoot, ...args], {
-        input,
-        maxBuffer: Infinity,
-        env: { ...process.env, GIT_OBJECT_DIRECTORY: objects },
-      });
-    // Unlike a diff, writing an object fails on mixed line endings if safecrlf is on.
-    const write = ["-c", "core.safecrlf=false", "hash-object", "-w", "--stdin", `--path=${path}`];
-    const written = git(write, contents);
-    const id = written.stdout.toString().trim();
-    if (written.status !== 0 || !id.startsWith(objectId)) return null;
-    const blob = git(["cat-file", "blob", id]);
-    return blob.status === 0 ? blob.stdout : null;
-  } finally {
-    rmSync(objects, { recursive: true, force: true });
-  }
+/** Removes options that leave out changes or print one side's spacing for both. */
+function withoutOmissions(options: readonly string[]): string[] {
+  return options.flatMap((option, index) => {
+    if (isOptionValue(options, index)) {
+      return /^(?:-I|--ignore-matching-lines)$/.test(options[index - 1]!) ? [] : [option];
+    }
+    if (/^(?:-I|--ignore-(?!su)|--irreversible-delete$)/.test(option)) return [];
+    const flags = SHORT_WRITE_FLAGS.exec(option)?.[0] ?? "";
+    const kept = flags.replace(/[bwD]/g, "") + option.slice(flags.length);
+    return kept === "-" ? [] : [kept];
+  });
 }
 
 export function getImageMime(path: string): string {
