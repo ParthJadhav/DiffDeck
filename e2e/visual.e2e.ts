@@ -28,6 +28,10 @@ test("desktop light write-enabled review visual", async ({ diagnostics, page }) 
   });
   await openReview(page);
   await expect(page.getByRole("button", { name: /^More actions for / }).first()).toBeVisible();
+  // The last card's header appears before the workspace finishes scrolling to its diff.
+  await expect(
+    page.locator('[data-file-path="README.md"] [data-line-type="change-addition"]').last(),
+  ).toBeInViewport();
   await expect(page).toHaveScreenshot("desktop-light-write.png", screenshotOptions);
 });
 

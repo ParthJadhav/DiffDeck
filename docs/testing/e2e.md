@@ -56,6 +56,7 @@ uses Node 24 before running `check`.
 | Viewed progress, skip viewed, reset cancellation/confirmation, collapse, focus mode persistence | `e2e/flows.e2e.ts`, `sidebar.e2e.ts`; army review suite |
 | Theme/layout/line numbers, whitespace modes, settings persistence | `e2e/flows.e2e.ts`, `chromium.e2e.ts`; army review suite; Git whitespace unit tests |
 | Phone drawer, responsive resize/overflow, accessible linear patch and shared notes, automated accessibility, visual snapshots | `e2e/chromium.e2e.ts`, `core.e2e.ts`, `visual.e2e.ts`; army review suite |
+| Button text sizes, file header path/counts/viewed mark, selected segment in dark, one-sided images, package toggle position, all files filtered out | `e2e/screens.e2e.ts` |
 | Image side-by-side/overlay/swipe, binary placeholder, dependency summary/source, large and heavy diffs | `e2e/flows.e2e.ts`, `visual.e2e.ts` |
 | Working-tree/cached/commit range, rename, conflict, raw untracked vs intent-to-add | `e2e/mutations.e2e.ts`; army repository suite; Git/fixture unit tests |
 | Notice naming new files left out of a working-tree review, in the terminal, sidebar, and empty state | `e2e/mutations.e2e.ts`; `tests/git.test.ts`, `newFiles.test.ts`, `server.test.ts` |
