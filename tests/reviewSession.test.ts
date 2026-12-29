@@ -423,6 +423,38 @@ describe("ReviewSession", () => {
     expect(reconcileAnnotationsToComments(annotations, result)).toBe(annotations);
   });
 
+  test("shares a scan for stale notes but keeps matches separate by text and side", () => {
+    const path = "src/a.ts";
+    const diff = fullDiff(path, ["repeat\n", "target  \r\n", "repeat\n", "\n"]);
+    diff.deletionLines = ["target\n", "target\n"];
+    const stale = { ...comment(path), status: "stale" as const };
+    const duplicate = { ...stale, id: "second" };
+    const removed = { ...stale, id: "gone", contextLines: comment(path, "gone").contextLines };
+    const blank = { ...stale, id: "blank", contextLines: comment(path, " ").contextLines };
+    const ambiguous = {
+      ...stale,
+      id: "ambiguous",
+      contextLines: comment(path, "repeat").contextLines,
+    };
+    const old = { ...stale, id: "old", side: "deletions" as const };
+    const unloaded = { ...stale, id: "later", filePath: "other.ts" };
+    const noTarget = { ...stale, id: "none", contextLines: [] };
+    const unchanged = [ambiguous, old, unloaded, noTarget];
+    expect(reconcileCommentAnchors(unchanged, { [path]: diff }, "next")).toBe(unchanged);
+    const result = reconcileCommentAnchors(
+      [stale, removed, duplicate, blank, ...unchanged],
+      { [path]: diff },
+      "next",
+    );
+    expect(result).toEqual([
+      { ...stale, lineNumber: 2, snapshotId: "next", status: "open" },
+      { ...removed, snapshotId: "next", status: "resolved" },
+      { ...duplicate, lineNumber: 2, snapshotId: "next", status: "open" },
+      { ...blank, lineNumber: 4, snapshotId: "next", status: "open" },
+      ...unchanged,
+    ]);
+  });
+
   test("re-anchors comments inside partial hunks on either side", () => {
     const partial = {
       name: "src/a.ts",

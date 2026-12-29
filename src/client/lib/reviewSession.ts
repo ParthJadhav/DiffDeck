@@ -388,11 +388,41 @@ function upsertComment(
   return next;
 }
 
+interface LineMatch {
+  lineNumber?: number;
+  ambiguous?: boolean;
+}
+
 export function reconcileCommentAnchors(
   comments: readonly CommentExportRecord[],
   fileDiffs: Readonly<Record<string, FileDiffMetadata>>,
   snapshotId: string,
 ): CommentExportRecord[] {
+  // Share a match across notes with the same target, retaining only requested
+  // text. Each loaded file side is scanned once regardless of the note count.
+  const targets = new Map<FileDiffMetadata, Record<AnnotationSide, Map<string, LineMatch>>>();
+  const matches = new Map<CommentExportRecord, LineMatch>();
+  for (const comment of comments) {
+    if (comment.status !== "stale" || comment.scope === "file") continue;
+    const fileDiff = fileDiffs[comment.filePath];
+    if (fileDiff == null) continue;
+    const target = comment.contextLines.find((line) => line.target)?.content.trimEnd();
+    if (target == null) continue;
+    let sides = targets.get(fileDiff);
+    if (!sides) {
+      sides = { additions: new Map(), deletions: new Map() };
+      targets.set(fileDiff, sides);
+    }
+    const side = sides[comment.side];
+    const match = side.get(target) ?? {};
+    side.set(target, match);
+    matches.set(comment, match);
+  }
+  for (const [fileDiff, sides] of targets) {
+    findMatchingLines(fileDiff, "additions", sides.additions);
+    findMatchingLines(fileDiff, "deletions", sides.deletions);
+  }
+
   let changed = false;
   const next = comments.map((comment) => {
     if (comment.status !== "stale") return comment;
@@ -402,18 +432,12 @@ export function reconcileCommentAnchors(
       changed = true;
       return { ...comment, snapshotId, status: "open" as const };
     }
-    const target = comment.contextLines.find((line) => line.target)?.content.trimEnd();
-    if (target == null) return comment;
-    const matches = findMatchingLines(fileDiff, comment.side, target);
-    if (matches.length === 1) {
-      changed = true;
-      return { ...comment, lineNumber: matches[0]!, snapshotId, status: "open" as const };
-    }
-    if (matches.length === 0) {
-      changed = true;
-      return { ...comment, snapshotId, status: "resolved" as const };
-    }
-    return comment;
+    const match = matches.get(comment);
+    if (match == null || match.ambiguous) return comment;
+    changed = true;
+    return match.lineNumber == null
+      ? { ...comment, snapshotId, status: "resolved" as const }
+      : { ...comment, lineNumber: match.lineNumber, snapshotId, status: "open" as const };
   });
   return changed ? next : (comments as CommentExportRecord[]);
 }
@@ -446,27 +470,34 @@ export function reconcileAnnotationsToComments(
 function findMatchingLines(
   fileDiff: FileDiffMetadata,
   side: AnnotationSide,
-  target: string,
-): number[] {
+  targets: Map<string, LineMatch>,
+): void {
+  if (targets.size === 0) return;
   const source = side === "additions" ? fileDiff.additionLines : fileDiff.deletionLines;
-  const matches: number[] = [];
+  // A single target needs only a string comparison. Avoid hashing every
+  // source line in this common case.
+  const single = targets.size === 1 ? targets.entries().next().value : undefined;
+  const visit = (line: string | undefined, lineNumber: number) => {
+    if (line == null) return;
+    const text = line.trimEnd();
+    if (single && text !== single[0]) return;
+    const match = single?.[1] ?? targets.get(text);
+    if (match == null) return;
+    if (match.lineNumber == null) match.lineNumber = lineNumber;
+    else match.ambiguous = true;
+  };
   if (!fileDiff.isPartial) {
-    source.forEach((line, index) => {
-      if (line.replace(/\r?\n$/, "").trimEnd() === target) matches.push(index + 1);
-    });
-    return matches;
+    source.forEach((line, index) => visit(line, index + 1));
+    return;
   }
   for (const hunk of fileDiff.hunks) {
     const start = side === "additions" ? hunk.additionStart : hunk.deletionStart;
     const count = side === "additions" ? hunk.additionCount : hunk.deletionCount;
     const lineIndex = side === "additions" ? hunk.additionLineIndex : hunk.deletionLineIndex;
     for (let offset = 0; offset < count; offset += 1) {
-      if (source[lineIndex + offset]?.replace(/\r?\n$/, "").trimEnd() === target) {
-        matches.push(start + offset);
-      }
+      visit(source[lineIndex + offset], start + offset);
     }
   }
-  return matches;
 }
 
 function normalizeCurrentPaths(
