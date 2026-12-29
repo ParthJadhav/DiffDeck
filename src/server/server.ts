@@ -24,6 +24,7 @@ import {
   applyWriteAction,
   getAvailableWriteActions,
   getImageMime,
+  readComparisonSides,
   readImageSide,
   resolveAuthorizedPath,
 } from "./repositoryActions.js";
@@ -324,12 +325,17 @@ export async function startServer(
       response.status(404).json({ error: "No text diff is available for structural comparison." });
       return;
     }
+    const sides = readComparisonSides(session.repoRoot, fileDiff);
+    if (!sides.ok) {
+      response.status(422).json({ error: sides.error });
+      return;
+    }
     const tempDirectory = mkdtempSync(join(tmpdir(), "diffdeck-structure-"));
     const extension = extname(path);
     const oldPath = join(tempDirectory, `before${extension}`);
     const newPath = join(tempDirectory, `after${extension}`);
-    writeFileSync(oldPath, fileDiff.deletionLines.join(""));
-    writeFileSync(newPath, fileDiff.additionLines.join(""));
+    writeFileSync(oldPath, sides.before);
+    writeFileSync(newPath, sides.after);
     const result = spawnSync(
       options.structuralCommand ?? "difft",
       ["--color", "never", "--display", "inline", "--", oldPath, newPath],

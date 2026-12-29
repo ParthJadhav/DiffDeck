@@ -1,6 +1,15 @@
-import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+} from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
+import type { FileDiffMetadata } from "@pierre/diffs";
 import { getFileDiff, LITERAL_PATHS } from "./git.js";
 import {
   imageMimeType,
@@ -516,6 +525,61 @@ export function readImageSide(
   // object id that is not necessarily in the object database.
   const target = resolveAuthorizedPath(session.repoRoot, path);
   return target != null && existsSync(target) ? readFileSync(target) : null;
+}
+
+type ComparisonSides = { ok: true; before: Buffer; after: Buffer } | { ok: false; error: string };
+
+/**
+ * Both complete versions of a displayed file. Most reviews hold only the lines around
+ * each change, so the versions come from the object ids Git printed for that diff.
+ */
+export function readComparisonSides(repoRoot: string, fileDiff: FileDiffMetadata): ComparisonSides {
+  if (!fileDiff.isPartial) {
+    return {
+      ok: true,
+      before: Buffer.from(fileDiff.deletionLines.join("")),
+      after: Buffer.from(fileDiff.additionLines.join("")),
+    };
+  }
+  const { name, prevName, prevObjectId, newObjectId } = fileDiff;
+  // Git prints no ids when only the name or the file mode changed.
+  if (prevObjectId == null || newObjectId == null) {
+    return { ok: false, error: "This file has no content changes to compare." };
+  }
+  const before = readVersion(repoRoot, prevName ?? name, prevObjectId);
+  const after = before && readVersion(repoRoot, name, newObjectId);
+  if (before == null || after == null) {
+    return {
+      ok: false,
+      error:
+        "Structural comparison is unavailable because the complete file could not be loaded. Refresh in case it changed, then try again.",
+    };
+  }
+  return { ok: true, before, after };
+}
+
+function readVersion(repoRoot: string, path: string, objectId: string): Buffer | null {
+  if (/^0+$/.test(objectId)) return Buffer.alloc(0);
+  const git = (args: string[], input?: Buffer) =>
+    spawnSync("git", ["-C", repoRoot, ...args], { input, maxBuffer: Infinity });
+  const blob = git(["cat-file", "blob", objectId]);
+  if (blob.status === 0) return blob.stdout;
+
+  // Git computes an id for a working file without storing its contents. The file on
+  // disk is that version only while it still has the same id.
+  try {
+    // Check the folder, not the file: a link is compared by its text, wherever it points.
+    if (resolveAuthorizedPath(repoRoot, dirname(path)) == null) return null;
+    const target = resolve(repoRoot, path);
+    const stats = lstatSync(target);
+    const isLink = stats.isSymbolicLink();
+    if (!isLink && !stats.isFile()) return null;
+    const contents = isLink ? readlinkSync(target, { encoding: "buffer" }) : readFileSync(target);
+    const hash = git(["hash-object", "--stdin", ...(isLink ? [] : [`--path=${path}`])], contents);
+    return hash.status === 0 && hash.stdout.toString().startsWith(objectId) ? contents : null;
+  } catch {
+    return null;
+  }
 }
 
 export function getImageMime(path: string): string {

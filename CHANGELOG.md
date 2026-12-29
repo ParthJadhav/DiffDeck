@@ -6,6 +6,9 @@ All notable changes to DiffDeck. Versions follow [Semantic Versioning](https://s
 
 ### Fixed
 
+- **Structural diffs compare complete files.** Staged, `HEAD` and commit reviews gave Difftastic only
+  the changed parts joined together, which broke the code's structure and line numbers. When a
+  complete version cannot be loaded, DiffDeck now says so instead.
 - **Notes that follow a moved line take their context with them.** After a refresh, the copied
   heading pointed to the new line while the excerpt kept the old text and line numbers. Both now
   show the current diff.

@@ -1604,6 +1604,159 @@ describe("server capabilities", () => {
     expect((await fetch(`${timeoutServer.url}api/structural?path=a.txt`)).status).toBe(504);
   });
 
+  describe("structural comparison inputs", () => {
+    const numbered = (changes: Record<number, string> = {}) =>
+      Array.from(
+        { length: 60 },
+        (_, index) => `${changes[index + 1] ?? `line ${index + 1}`}\n`,
+      ).join("");
+    const base = numbered();
+    const edited = numbered({ 2: "changed near start", 58: "changed near end" });
+
+    function createLongFileRepo(): string {
+      const repo = createWritableRepo();
+      runGit(repo, ["checkout", "--", "a.txt"]);
+      writeFileSync(join(repo, "long.txt"), base);
+      runGit(repo, ["add", "."]);
+      runGit(repo, ["commit", "-qm", "long file"]);
+      return repo;
+    }
+
+    /** Starts a review whose stand-in for Difftastic keeps a copy of the two files it is given. */
+    async function compareIn(repo: string, diffArgs: string[]) {
+      const output = mkdtempSync(join(tmpdir(), "diffdeck-difft-"));
+      repos.push(output);
+      const command = join(output, "fake-difft");
+      writeFileSync(
+        command,
+        `#!/bin/sh\nwhile [ $# -gt 2 ]; do shift; done\ncp "$1" "${output}/before"\ncp "$2" "${output}/after"\n`,
+      );
+      chmodSync(command, 0o755);
+      const server = await startServer(gitSource(repo, diffArgs), 0, "127.0.0.1", {
+        structural: true,
+        structuralCommand: command,
+      });
+      servers.push(server);
+      const received = (side: string) => {
+        const path = join(output, side);
+        return existsSync(path) ? readFileSync(path, "utf8") : undefined;
+      };
+      return {
+        refresh: () => fetch(`${server.url}api/session?refresh=1`),
+        compare: async (path: string) => {
+          rmSync(join(output, "before"), { force: true });
+          rmSync(join(output, "after"), { force: true });
+          const response = await fetch(
+            `${server.url}api/structural?${new URLSearchParams({ path })}`,
+          );
+          const { error } = (await response.json()) as { error?: string };
+          return {
+            status: response.status,
+            error,
+            before: received("before"),
+            after: received("after"),
+          };
+        },
+      };
+    }
+
+    const complete = (before: string, after: string) => ({
+      status: 200,
+      error: undefined,
+      before,
+      after,
+    });
+
+    for (const diffArgs of [
+      [],
+      ["--cached"],
+      ["--cached", "-R"],
+      ["HEAD"],
+      ["HEAD", "-R"],
+      ["HEAD~1", "HEAD"],
+    ]) {
+      test(`uses both complete files for: git diff ${diffArgs.join(" ")}`, async () => {
+        const repo = createLongFileRepo();
+        writeFileSync(join(repo, "long.txt"), edited);
+        if (diffArgs.includes("--cached")) {
+          runGit(repo, ["add", "."]);
+          // A staged review must not pick up later edits from the working tree.
+          writeFileSync(join(repo, "long.txt"), "unstaged\n");
+        }
+        if (diffArgs.includes("HEAD~1")) runGit(repo, ["commit", "-qam", "edit"]);
+        const { compare } = await compareIn(repo, diffArgs);
+        expect(await compare("long.txt")).toEqual(
+          diffArgs.includes("-R") ? complete(edited, base) : complete(base, edited),
+        );
+      });
+    }
+
+    test("uses an empty side for added and deleted files, and the old name for a rename", async () => {
+      const repo = createLongFileRepo();
+      writeFileSync(join(repo, "added.txt"), "added\n");
+      runGit(repo, ["rm", "-q", "a.txt"]);
+      runGit(repo, ["mv", "long.txt", "renamed.txt"]);
+      writeFileSync(join(repo, "renamed.txt"), edited);
+      runGit(repo, ["add", "."]);
+
+      const staged = await compareIn(repo, ["--cached"]);
+      expect(await staged.compare("added.txt")).toEqual(complete("", "added\n"));
+      expect(await staged.compare("a.txt")).toEqual(complete("old\n", ""));
+      expect(await staged.compare("renamed.txt")).toEqual(complete(base, edited));
+
+      // Reversed, the old side is the file on disk, which Git has not stored yet.
+      const unstored = edited.replace("line 30", "unstaged");
+      writeFileSync(join(repo, "renamed.txt"), unstored);
+      const reversed = await compareIn(repo, ["HEAD", "-R"]);
+      expect(await reversed.compare("long.txt")).toEqual(complete(unstored, base));
+    });
+
+    test("refuses a file edited after the review loaded until it is refreshed", async () => {
+      const repo = createLongFileRepo();
+      writeFileSync(join(repo, "long.txt"), edited);
+      const { compare, refresh } = await compareIn(repo, ["HEAD"]);
+      const later = edited.replace("line 30", "edited later");
+      writeFileSync(join(repo, "long.txt"), later);
+
+      const refused = await compare("long.txt");
+      expect(refused).toMatchObject({ status: 422, before: undefined, after: undefined });
+      expect(refused.error).toContain("complete file could not be loaded");
+      expect(refused.error).toContain("Refresh");
+
+      rmSync(join(repo, "long.txt"));
+      expect(await compare("long.txt")).toMatchObject({ status: 422, before: undefined });
+
+      writeFileSync(join(repo, "long.txt"), later);
+      await refresh();
+      expect(await compare("long.txt")).toEqual(complete(base, later));
+    });
+
+    test("accepts a working file Git converts, and compares a link by its target", async () => {
+      const repo = createLongFileRepo();
+      runGit(repo, ["config", "core.autocrlf", "true"]);
+      const converted = edited.replaceAll("\n", "\r\n");
+      writeFileSync(join(repo, "long.txt"), converted);
+      const outside = mkdtempSync(join(tmpdir(), "diffdeck-outside-"));
+      repos.push(outside);
+      writeFileSync(join(outside, "secret.txt"), "secret\n");
+      rmSync(join(repo, "a.txt"));
+      symlinkSync(join(outside, "secret.txt"), join(repo, "a.txt"));
+
+      const { compare } = await compareIn(repo, ["HEAD"]);
+      expect(await compare("long.txt")).toEqual(complete(base, converted));
+      expect(await compare("a.txt")).toEqual(complete("old\n", join(outside, "secret.txt")));
+    });
+
+    test("says when a rename changed no content", async () => {
+      const repo = createLongFileRepo();
+      runGit(repo, ["mv", "long.txt", "renamed.txt"]);
+      const { compare } = await compareIn(repo, ["--cached"]);
+      const refused = await compare("renamed.txt");
+      expect(refused).toMatchObject({ status: 422, before: undefined, after: undefined });
+      expect(refused.error).toContain("no content changes");
+    });
+  });
+
   test("watch polling installs an asynchronously prepared session without rebuilding it", async () => {
     const initial = createSession("watch-initial");
     const refreshed = createSession("watch-refreshed");
