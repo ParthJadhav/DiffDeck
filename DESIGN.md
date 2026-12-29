@@ -160,6 +160,7 @@ types character by character into every text surface and asserts nothing else mo
 | Binary/conflict | Name unsupported representation | Use image/conflict state or editor |
 | Stale snapshot | Say source changed before mutation | Reload and review current patch |
 | Clipboard/editor/terminal fails | Name failed operation | Retry; packet preview remains available |
+| Browser storage rejects a review save | `Your review changes aren’t being saved in this browser.` above Files and Review until a save succeeds | Download JSON; the next change retries |
 | Destructive action | Exact file/hunk and consequence | Cancel default; confirm explicitly |
 
 ## Motion and performance

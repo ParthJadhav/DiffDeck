@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { WorkerPoolContextProvider, useWorkerPool } from "@pierre/diffs/react";
 import { Toaster, toast } from "sonner";
 import { Group as PanelGroup, Panel, Separator as PanelResizeHandle } from "react-resizable-panels";
@@ -10,7 +10,12 @@ import { CommandMenu } from "./components/CommandMenu.js";
 import { ReReviewSummary } from "./components/ReReviewSummary.js";
 import { ReviewNotesHub } from "./components/ReviewNotesHub.js";
 import { ReviewNavigator } from "./components/ReviewNavigator.js";
-import { HandoffBar, PacketPreview, ReviewSummaryField } from "./components/ReviewHandoff.js";
+import {
+  HandoffBar,
+  PacketPreview,
+  ReviewSummaryField,
+  SaveWarning,
+} from "./components/ReviewHandoff.js";
 import { ShellState } from "./components/ShellState.js";
 import { ConfirmationDialog } from "./components/ui/confirmation-dialog.js";
 import { Button } from "./components/ui/button.js";
@@ -717,6 +722,7 @@ function DiffDeckSessionView({
       />
       <DiffDeckLayout
         isDesktopLayout={isDesktopLayout}
+        saveWarning={reviewSession.saveFailed ? <SaveWarning {...packetSource} /> : null}
         sidebarProps={sidebar}
         workspaceProps={workspaceProps}
       />
@@ -730,10 +736,12 @@ function getAutoCollapsedPaths(files: readonly SessionPayload["files"][number][]
 
 function DiffDeckLayout({
   isDesktopLayout,
+  saveWarning,
   sidebarProps,
   workspaceProps,
 }: {
   isDesktopLayout: boolean;
+  saveWarning: ReactNode;
   sidebarProps: SidebarProps;
   workspaceProps: DiffWorkspaceProps;
 }) {
@@ -772,67 +780,71 @@ function DiffDeckLayout({
   const selectedLabel = sidebarProps.selectedPath?.split("/").at(-1) ?? "No file selected";
 
   return (
-    <div className="h-dvh w-screen overflow-hidden bg-background text-foreground">
-      {isDesktopLayout ? (
-        <PanelGroup
-          id="diffdeck-layout"
-          orientation="horizontal"
-          className="flex h-full w-full"
-          defaultLayout={desktopLayout}
-          onLayoutChanged={setDesktopLayout}
-        >
-          <Panel id="files" minSize="12%" maxSize="45%" className="min-h-0">
-            <Sidebar {...sidebarProps} />
-          </Panel>
-          <PanelResizeHandle
-            aria-label="Resize file tree and diff panels"
-            className="app-resize-handle group relative w-px"
+    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-background text-foreground">
+      {saveWarning}
+      {/* Always present, so the warning coming or going never remounts the review. */}
+      <div className="min-h-0 flex-1">
+        {isDesktopLayout ? (
+          <PanelGroup
+            id="diffdeck-layout"
+            orientation="horizontal"
+            className="flex h-full w-full"
+            defaultLayout={desktopLayout}
+            onLayoutChanged={setDesktopLayout}
           >
-            <span className="absolute inset-y-0 -left-1 -right-1" />
-          </PanelResizeHandle>
-          <Panel id="diff" minSize="30%" className="min-h-0">
-            <DiffWorkspace {...workspaceProps} />
-          </Panel>
-        </PanelGroup>
-      ) : (
-        <div className="grid h-full w-full grid-rows-[2.75rem_minmax(0,1fr)] overflow-hidden">
-          <nav
-            aria-label="Narrow layout navigation"
-            className="flex min-w-0 items-center gap-2 border-b border-border bg-background px-2"
-          >
-            <button
-              type="button"
-              aria-expanded={narrowNavigationOpen}
-              onClick={() => {
-                setNarrowSearchRequested(false);
-                setNarrowNavigationOpen((current) => !current);
-              }}
-              className="inline-flex h-9 shrink-0 items-center gap-2 rounded-md px-2.5 text-xs font-medium text-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            <Panel id="files" minSize="12%" maxSize="45%" className="min-h-0">
+              <Sidebar {...sidebarProps} />
+            </Panel>
+            <PanelResizeHandle
+              aria-label="Resize file tree and diff panels"
+              className="app-resize-handle group relative w-px"
             >
-              {narrowNavigationOpen ? (
-                <ArrowLeft aria-hidden="true" className="size-4" />
-              ) : (
-                <Files aria-hidden="true" className="size-4" />
-              )}
-              {narrowNavigationOpen ? "Review" : "Files"}
-            </button>
-            <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">
-              {narrowNavigationOpen ? "Choose a changed file" : selectedLabel}
-            </span>
-          </nav>
-          <div className="min-h-0 overflow-hidden">
-            {narrowNavigationOpen ? (
-              <Sidebar
-                {...sidebarProps}
-                focusSearchOnMount={narrowSearchRequested}
-                onSelectPath={handleNarrowSelectPath}
-              />
-            ) : (
+              <span className="absolute inset-y-0 -left-1 -right-1" />
+            </PanelResizeHandle>
+            <Panel id="diff" minSize="30%" className="min-h-0">
               <DiffWorkspace {...workspaceProps} />
-            )}
+            </Panel>
+          </PanelGroup>
+        ) : (
+          <div className="grid h-full w-full grid-rows-[2.75rem_minmax(0,1fr)] overflow-hidden">
+            <nav
+              aria-label="Narrow layout navigation"
+              className="flex min-w-0 items-center gap-2 border-b border-border bg-background px-2"
+            >
+              <button
+                type="button"
+                aria-expanded={narrowNavigationOpen}
+                onClick={() => {
+                  setNarrowSearchRequested(false);
+                  setNarrowNavigationOpen((current) => !current);
+                }}
+                className="inline-flex h-9 shrink-0 items-center gap-2 rounded-md px-2.5 text-xs font-medium text-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {narrowNavigationOpen ? (
+                  <ArrowLeft aria-hidden="true" className="size-4" />
+                ) : (
+                  <Files aria-hidden="true" className="size-4" />
+                )}
+                {narrowNavigationOpen ? "Review" : "Files"}
+              </button>
+              <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">
+                {narrowNavigationOpen ? "Choose a changed file" : selectedLabel}
+              </span>
+            </nav>
+            <div className="min-h-0 overflow-hidden">
+              {narrowNavigationOpen ? (
+                <Sidebar
+                  {...sidebarProps}
+                  focusSearchOnMount={narrowSearchRequested}
+                  onSelectPath={handleNarrowSelectPath}
+                />
+              ) : (
+                <DiffWorkspace {...workspaceProps} />
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { processPatch } from "@pierre/diffs";
+import type { Page } from "@playwright/test";
 import { expect, openLineComposer, test } from "./test.js";
 
 test.beforeEach(async ({ page }) => {
@@ -449,6 +450,86 @@ test("a review summary hands off alone, survives reload, clears, and joins notes
     "Ship after the naming fix\n\nAddress these diff review comments:",
   );
 });
+
+test("a rejected save warns, offers the notes as JSON, and clears once saving works", async ({
+  diagnostics,
+  page,
+}) => {
+  void diagnostics;
+  await page.goto("/?file=src%2Fapp.ts");
+  const file = page.locator('[data-file-path="src/app.ts"]');
+  const warning = page.getByRole("region", { name: "Review not saved" });
+  const save = warning.getByRole("button", { name: "Download JSON" });
+  const composer = await openLineComposer(file);
+  await composer.fill("Only in this tab");
+  await expect(warning).toBeHidden();
+
+  await rejectReviewSaves(page);
+  await composer.pressSequentially(", still typing");
+  await expect(warning.getByRole("alert")).toContainText("aren’t being saved in this browser");
+  // The warning moves the page down without taking the composer's focus or text.
+  await expect(composer).toBeFocused();
+  await expect(composer).toHaveValue("Only in this tab, still typing");
+  await expect(save).toBeHidden();
+
+  await file.getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(save).toBeVisible();
+  const downloadPromise = page.waitForEvent("download");
+  await save.click();
+  const packet = JSON.parse(await readFile(await (await downloadPromise).path(), "utf8"));
+  expect(packet.comments).toEqual([
+    expect.objectContaining({ body: "Only in this tab, still typing" }),
+  ]);
+  await expect(warning).toBeVisible();
+
+  await page.evaluate(() => (window as unknown as { restoreSaves: () => void }).restoreSaves());
+  await file.getByRole("button", { name: "Edit comment" }).click();
+  await file.getByRole("textbox", { name: /^Comment on additions line / }).fill("Saved again");
+  await file.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(warning).toBeHidden();
+  await page.reload();
+  await expect(file.getByText("Saved again", { exact: true })).toBeVisible();
+  await expect(warning).toBeHidden();
+});
+
+test("the rejected-save warning and its download fit Files and Review at 320px", async ({
+  diagnostics,
+  page,
+}) => {
+  void diagnostics;
+  await page.setViewportSize({ height: 568, width: 320 });
+  await rejectReviewSaves(page);
+  await page.getByRole("button", { name: "Files", exact: true }).click();
+  await page.getByRole("tab", { name: /^Notes/ }).click();
+  await page.getByRole("textbox", { name: "Review summary" }).fill("Only in this tab");
+  const warning = page.getByRole("region", { name: "Review not saved" });
+  const expectWarningFits = async () => {
+    await expect(warning.getByRole("alert")).toBeInViewport({ ratio: 1 });
+    await expect(warning.getByRole("button", { name: "Download JSON" })).toBeInViewport({
+      ratio: 1,
+    });
+  };
+  await expectWarningFits();
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await expect(page.getByRole("main")).toBeVisible();
+  await expectWarningFits();
+});
+
+/** Fails only review saves, as a full quota does. `restoreSaves()` in the page undoes it. */
+async function rejectReviewSaves(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (value.includes('"commentExports"')) throw new DOMException("Full", "QuotaExceededError");
+      setItem.call(this, key, value);
+    };
+    Object.assign(window, {
+      restoreSaves: () => {
+        Storage.prototype.setItem = setItem;
+      },
+    });
+  });
+}
 
 test("deep links with line and side land on the requested change", async ({
   diagnostics,

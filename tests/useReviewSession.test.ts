@@ -11,6 +11,7 @@ import {
 interface Slot {
   value?: unknown;
   deps?: readonly unknown[];
+  isState?: boolean;
 }
 
 const snapshot = (edited: string): ReviewSessionSnapshot => ({
@@ -44,6 +45,7 @@ const note = (
 const noDiffs = {};
 const noPaths: string[] = [];
 let writesFail = false;
+let readsFail = false;
 let cleanup: Array<() => void> = [];
 let slots: Slot[] = [];
 let cursor = 0;
@@ -75,20 +77,22 @@ class Tab {
   }
 
   private render() {
-    let rendered: unknown;
+    let rendered: unknown[];
     do {
       slots = this.slots;
       cursor = 0;
       effects = [];
       this.review = useReviewSession(this.shown, noPaths, noDiffs);
-      rendered = this.review.state;
+      rendered = this.state();
       for (const effect of effects) effect();
-    } while (this.slots.find(isState)?.value !== rendered);
+    } while (this.state().some((value, index) => !Object.is(value, rendered[index])));
+  }
+
+  /** Every `useState` value, so a change to any of them renders again. */
+  private state() {
+    return this.slots.filter((slot) => slot.isState).map(({ value }) => value);
   }
 }
-
-const isState = ({ value }: Slot) =>
-  value != null && typeof value === "object" && "commentExports" in value;
 
 beforeEach(() => {
   const slot = () => (slots[cursor++] ??= {});
@@ -109,6 +113,7 @@ beforeEach(() => {
     spyOn(React, "useState").mockImplementation(((initial: () => unknown) => {
       const current = slot();
       if (changed(current, [])) current.value = initial();
+      current.isState = true;
       const update = (next: unknown) => {
         current.value = typeof next === "function" ? next(current.value) : next;
       };
@@ -117,10 +122,14 @@ beforeEach(() => {
   ];
   const stored = new Map<string, string>();
   writesFail = false;
+  readsFail = false;
   const originalWindow = globalThis.window;
   globalThis.window = {
     localStorage: {
-      getItem: (key: string) => stored.get(key) ?? null,
+      getItem: (key: string) => {
+        if (readsFail) throw new Error("Storage is disabled");
+        return stored.get(key) ?? null;
+      },
       setItem: (key: string, value: string) => {
         if (writesFail) throw new Error("Quota exceeded");
         stored.set(key, value);
@@ -218,6 +227,41 @@ test("a note survives a failed save once storage recovers", () => {
   b.act((review) => review.setViewed("reviewed.txt", true));
   a.show(second);
   expect(bodies(new Tab(second))).toEqual(["Keep this note"]);
+});
+
+test("a rejected save is reported until a later save succeeds", () => {
+  const tab = new Tab(first);
+  expect(tab.review.saveFailed).toBe(false);
+
+  writesFail = true;
+  tab.act((review) => review.saveComment(note("n", "Keep this note", first.snapshotId)));
+  expect(tab.review.saveFailed).toBe(true);
+  expect(bodies(tab)).toEqual(["Keep this note"]);
+  tab.act((review) => review.setViewed("reviewed.txt", true));
+  expect(tab.review.saveFailed).toBe(true);
+  tab.show(second);
+  expect(tab.review.saveFailed).toBe(true);
+
+  writesFail = false;
+  tab.act((review) => review.setSelectedPath("reviewed.txt"));
+  expect(tab.review.saveFailed).toBe(false);
+  expect(bodies(new Tab(second))).toEqual(["Keep this note"]);
+});
+
+test("storage that cannot be read is reported from the start until it recovers", () => {
+  new Tab(first).act((review) => review.saveComment(note("old", "Earlier", first.snapshotId)));
+  readsFail = true;
+  const tab = new Tab(first);
+  expect(tab.review.saveFailed).toBe(true);
+  tab.act((review) => review.saveComment(note("new", "Later", first.snapshotId)));
+  expect(tab.review.saveFailed).toBe(true);
+
+  readsFail = false;
+  tab.act((review) => review.setViewed("reviewed.txt", true));
+  expect(tab.review.saveFailed).toBe(false);
+  const reloaded = bodies(new Tab(first));
+  expect(reloaded).toHaveLength(2);
+  expect(reloaded).toEqual(expect.arrayContaining(["Earlier", "Later"]));
 });
 
 test("removing notes and viewed marks still persists", () => {

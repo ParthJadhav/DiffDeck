@@ -1,5 +1,16 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Braces, Check, Copy, Download, Eye, FileText, Send, Trash2, X } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  Braces,
+  Check,
+  Copy,
+  Download,
+  Eye,
+  FileText,
+  Send,
+  Trash2,
+  TriangleAlert,
+  X,
+} from "lucide-react";
 import { api } from "../lib/api.js";
 import {
   createReviewPacket,
@@ -44,6 +55,60 @@ function useReviewPacket({
 
 function noteNoun(count: number): string {
   return count === 1 ? "note" : "notes";
+}
+
+function PacketDownloadForm({
+  children,
+  json,
+  target,
+}: {
+  children: ReactNode;
+  json: string;
+  target?: "_blank";
+}) {
+  return (
+    <form action={api.reviewPacketDownloadUrl()} method="post" target={target}>
+      <input type="hidden" name="packet" value={json} />
+      {children}
+    </form>
+  );
+}
+
+/** Stays up while the browser rejects saves, because closing the tab would lose the review. */
+export function SaveWarning(props: ReviewPacketInput) {
+  const { hasSummary, json } = useReviewPacket(props);
+  return (
+    <section
+      aria-label="Review not saved"
+      className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-warning-border bg-warning-muted px-3 py-2 text-[12px] leading-4 text-warning-foreground"
+    >
+      <div role="alert" className="flex min-w-0 flex-[1_1_18rem] items-start gap-2">
+        <TriangleAlert aria-hidden="true" className="size-4 shrink-0" />
+        <p className="min-w-0 text-pretty">
+          <strong className="font-semibold">
+            Your review changes aren’t being saved in this browser.
+          </strong>{" "}
+          Download your notes before you close or reload this tab. DiffDeck tries to save again
+          after your next change. The download leaves out unfinished comments and any earlier
+          summary you haven’t kept.
+        </p>
+      </div>
+      {props.comments.length > 0 || hasSummary ? (
+        // This tab holds the only copy, so a failed download must not replace it.
+        <PacketDownloadForm json={json} target="_blank">
+          <Button
+            aria-label="Download JSON to keep your notes"
+            type="submit"
+            variant="outline"
+            className="h-8 px-2.5 text-[12px] text-foreground [&_svg]:size-3.5"
+          >
+            <Download aria-hidden="true" />
+            Download JSON
+          </Button>
+        </PacketDownloadForm>
+      ) : null}
+    </section>
+  );
 }
 
 /**
@@ -138,8 +203,7 @@ export function HandoffBar(props: ReviewPacketInput) {
           for agent
         </span>
       </Button>
-      <form action={api.reviewPacketDownloadUrl()} method="post">
-        <input type="hidden" name="packet" value={json} />
+      <PacketDownloadForm json={json}>
         <Button
           aria-label="Download review packet as JSON"
           type="submit"
@@ -150,7 +214,7 @@ export function HandoffBar(props: ReviewPacketInput) {
         >
           <Download />
         </Button>
-      </form>
+      </PacketDownloadForm>
       <Button
         variant="outline"
         size="icon"
