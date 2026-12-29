@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { FileDiffMetadata } from "@pierre/diffs";
+import { formatCommentExport } from "../src/client/lib/commentExport.js";
 import {
   createReviewSession,
   createReviewSessionIdentity,
@@ -443,7 +444,9 @@ describe("ReviewSession", () => {
     );
     expect(result[0]).toMatchObject({ lineNumber: 2, status: "open", snapshotId: "snapshot-2" });
     expect(result[1]?.status).toBe("resolved");
+    expect(result[1]?.contextLines).toEqual(resolved.contextLines);
     expect(result[2]?.status).toBe("stale");
+    expect(result[2]?.contextLines).toEqual(ambiguous.contextLines);
     const annotations = reconcileAnnotationsToComments(
       {
         "src/a.ts": [
@@ -458,6 +461,60 @@ describe("ReviewSession", () => {
     );
     expect(annotations["src/a.ts"]?.[0]?.lineNumber).toBe(2);
     expect(reconcileAnnotationsToComments(annotations, result)).toBe(annotations);
+  });
+
+  test("rebuilds a re-anchored note's context so the handoff heading and excerpt agree", () => {
+    const note = {
+      ...comment("src/a.ts"),
+      contextLines: [
+        { content: "before", lineNumber: 1, target: false },
+        { content: "target", lineNumber: 2, target: true },
+        { content: "after", lineNumber: 3, target: false },
+      ],
+      intent: "blocking" as const,
+      lineNumber: 2,
+      scope: "line" as const,
+      status: "stale" as const,
+    };
+    const shifted = reconcileCommentAnchors(
+      [note],
+      {
+        "src/a.ts": fullDiff("src/a.ts", ["one\n", "two\n", "before\n", "target\n", "after\n"]),
+      },
+      "snapshot-2",
+    );
+    expect(shifted).toEqual([
+      {
+        ...note,
+        contextLines: [
+          { content: "two", lineNumber: 2, target: false },
+          { content: "before", lineNumber: 3, target: false },
+          { content: "target", lineNumber: 4, target: true },
+          { content: "after", lineNumber: 5, target: false },
+        ],
+        lineNumber: 4,
+        snapshotId: "snapshot-2",
+        status: "open",
+      },
+    ]);
+    const markdown = formatCommentExport(shifted);
+    expect(markdown).toContain("1. src/a.ts:4 (new file)");
+    expect(markdown).toContain("\n> 4 | target\n");
+
+    const sameLine = reconcileCommentAnchors(
+      [note],
+      { "src/a.ts": fullDiff("src/a.ts", ["new before\n", "target\n", "new after\n"]) },
+      "snapshot-2",
+    );
+    expect(sameLine[0]).toMatchObject({
+      contextLines: [
+        { content: "new before", lineNumber: 1, target: false },
+        { content: "target", lineNumber: 2, target: true },
+        { content: "new after", lineNumber: 3, target: false },
+      ],
+      lineNumber: 2,
+      status: "open",
+    });
   });
 
   test("re-anchors comments inside partial hunks on either side", () => {
@@ -488,8 +545,26 @@ describe("ReviewSession", () => {
     expect(
       reconcileCommentAnchors([additions, deletions], { "src/a.ts": partial }, "next"),
     ).toEqual([
-      { ...additions, lineNumber: 21, snapshotId: "next", status: "open" },
-      { ...deletions, lineNumber: 11, snapshotId: "next", status: "open" },
+      {
+        ...additions,
+        contextLines: [
+          { content: "context", lineNumber: 20, target: false },
+          { content: "new target", lineNumber: 21, target: true },
+        ],
+        lineNumber: 21,
+        snapshotId: "next",
+        status: "open",
+      },
+      {
+        ...deletions,
+        contextLines: [
+          { content: "context", lineNumber: 10, target: false },
+          { content: "old target", lineNumber: 11, target: true },
+        ],
+        lineNumber: 11,
+        snapshotId: "next",
+        status: "open",
+      },
     ]);
   });
 });

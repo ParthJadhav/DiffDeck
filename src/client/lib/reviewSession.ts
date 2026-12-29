@@ -1,6 +1,11 @@
 import type { AnnotationSide } from "@pierre/diffs";
 import type { FileDiffMetadata } from "@pierre/diffs";
-import { parseNoteIntent, type CommentExportRecord, type NoteIntent } from "./commentExport.js";
+import {
+  buildCommentContext,
+  parseNoteIntent,
+  type CommentExportRecord,
+  type NoteIntent,
+} from "./commentExport.js";
 import { emptyReviewFilters, sanitizeReviewFilters, type ReviewFilters } from "./fileFilters.js";
 import { sanitizeStringArray, sortedStrings } from "./strings.js";
 
@@ -424,7 +429,19 @@ export function reconcileCommentAnchors(
     const matches = findMatchingLines(fileDiff, comment.side, target);
     if (matches.length === 1) {
       changed = true;
-      return { ...comment, lineNumber: matches[0]!, snapshotId, status: "open" as const };
+      const lineNumber = matches[0]!;
+      return {
+        ...comment,
+        contextLines: buildCommentContext({
+          fileDiff,
+          lineNumber,
+          side: comment.side,
+          unresolvedFile: null,
+        }),
+        lineNumber,
+        snapshotId,
+        status: "open" as const,
+      };
     }
     if (matches.length === 0) {
       changed = true;
