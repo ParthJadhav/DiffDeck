@@ -111,14 +111,19 @@ test("flat file mode keeps 23,000 files searchable and selected without DOM expl
   await page.evaluate(() => localStorage.clear());
   await page.reload();
   await expect(page.getByRole("main")).toBeVisible();
+  await expect(
+    page.locator('[data-file-comment-path="huge/group-00/item-00000.ts"]'),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Flat file view" }).click();
   const search = page.getByRole("searchbox", { name: "Search files" });
   await search.fill("item-22999.ts");
   const targetPath = "huge/group-22/item-22999.ts";
   const target = page.getByRole("button", { name: new RegExp(`^${targetPath},`) });
   await expect(target).toBeVisible();
+  // A file jump shouldn't wait behind dozens of offscreen file downloads.
+  expect(fileDiffRequestCount).toBeLessThan(32);
   await target.click();
-  await expect(page.locator(`[data-file-path="${targetPath}"]`)).toBeVisible();
+  await expect(page.locator(`[data-file-comment-path="${targetPath}"]`)).toBeVisible();
   await expect.poll(() => new URL(page.url()).searchParams.get("file")).toBe(targetPath);
   expect(await page.getByRole("button", { name: /item-\d{5}\.ts,/ }).count()).toBeLessThan(100);
 
