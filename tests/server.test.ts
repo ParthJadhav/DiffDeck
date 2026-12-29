@@ -1731,11 +1731,63 @@ describe("server capabilities", () => {
       expect(await compare("long.txt")).toEqual(complete(base, later));
     });
 
-    test("accepts a working file Git converts, and compares a link by its target", async () => {
+    const conversions: Record<
+      string,
+      { config: string[]; attributes: string; stored: string; onDisk: Buffer }
+    > = {
+      // Like Git LFS: only a short pointer is stored, whatever the size of the real file.
+      "a clean filter": {
+        config: ["filter.pointer.clean", "printf 'pointer\\nsize '; wc -c | tr -d ' '"],
+        attributes: "long.txt filter=pointer\n",
+        stored: `pointer\nsize ${edited.length}\n`,
+        onDisk: Buffer.from(edited),
+      },
+      "CRLF line endings": {
+        config: ["core.autocrlf", "true"],
+        attributes: "",
+        stored: edited,
+        onDisk: Buffer.from(edited.replaceAll("\n", "\r\n")),
+      },
+      "a strict line ending check": {
+        config: ["core.safecrlf", "true"],
+        attributes: "long.txt text eol=crlf\n",
+        stored: edited,
+        onDisk: Buffer.from(edited.replace("\n", "\r\n")),
+      },
+      "an expanded ident": {
+        config: ["core.autocrlf", "false"],
+        attributes: "long.txt ident\n",
+        stored: `$Id$\n${edited}`,
+        onDisk: Buffer.from(`$Id: 1234 $\n${edited}`),
+      },
+      "a working tree encoding": {
+        config: ["core.autocrlf", "false"],
+        attributes: "long.txt working-tree-encoding=UTF-16LE\n",
+        stored: edited,
+        onDisk: Buffer.from(edited, "utf16le"),
+      },
+    };
+    for (const [name, { config, attributes, stored, onDisk }] of Object.entries(conversions)) {
+      test(`compares an unstaged file in the form Git stores it, with ${name}`, async () => {
+        const repo = createLongFileRepo();
+        runGit(repo, ["config", ...config]);
+        writeFileSync(join(repo, ".gitattributes"), attributes);
+        writeFileSync(join(repo, "long.txt"), onDisk);
+        const objectsBefore = runGit(repo, ["count-objects"]);
+
+        for (const options of [[], ["--no-textconv"]]) {
+          const review = await compareIn(repo, [...options, "HEAD"]);
+          expect(await review.compare("long.txt")).toEqual(complete(base, stored));
+          const reversed = await compareIn(repo, [...options, "-R", "HEAD"]);
+          expect(await reversed.compare("long.txt")).toEqual(complete(stored, base));
+        }
+        // Comparing must not add the unstaged version to the repository.
+        expect(runGit(repo, ["count-objects"])).toBe(objectsBefore);
+      });
+    }
+
+    test("compares a link by its target", async () => {
       const repo = createLongFileRepo();
-      runGit(repo, ["config", "core.autocrlf", "true"]);
-      const converted = edited.replaceAll("\n", "\r\n");
-      writeFileSync(join(repo, "long.txt"), converted);
       const outside = mkdtempSync(join(tmpdir(), "diffdeck-outside-"));
       repos.push(outside);
       writeFileSync(join(outside, "secret.txt"), "secret\n");
@@ -1743,7 +1795,6 @@ describe("server capabilities", () => {
       symlinkSync(join(outside, "secret.txt"), join(repo, "a.txt"));
 
       const { compare } = await compareIn(repo, ["HEAD"]);
-      expect(await compare("long.txt")).toEqual(complete(base, converted));
       expect(await compare("a.txt")).toEqual(complete("old\n", join(outside, "secret.txt")));
     });
 

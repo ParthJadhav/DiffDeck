@@ -7,6 +7,7 @@ import {
   realpathSync,
   rmSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import type { FileDiffMetadata } from "@pierre/diffs";
@@ -624,14 +625,16 @@ function readObject(
     const isLink = stats.isSymbolicLink();
     if (!isLink && !stats.isFile()) return null;
     const contents = isLink ? readlinkSync(target, { encoding: "buffer" }) : readFileSync(target);
-    const matches = (...args: string[]) => {
-      const hash = git(["hash-object", "--stdin", ...args], contents);
-      return hash.status === 0 && hash.stdout.toString().startsWith(objectId);
-    };
     // Try the exact bytes first: a diff keeps CRLF endings the indexed file already has,
     // while hash-object with a path always converts them.
-    if (!matches() && (isLink || !matches(`--path=${path}`))) return null;
-    if (!textconv) return contents;
+    const hash = git(["hash-object", "--stdin"], contents);
+    const isExact = hash.status === 0 && hash.stdout.toString().startsWith(objectId);
+    const stored = isExact
+      ? contents
+      : isLink
+        ? null
+        : convertToStoredForm(repoRoot, path, contents, objectId);
+    if (stored == null || !textconv) return stored;
 
     // Git converts only stored objects on request, so run the file's textconv command
     // the way git diff does: in a shell at the repository root, with the path added.
@@ -642,7 +645,7 @@ function readObject(
     const command = git(["config", "--get", `diff.${driver}.textconv`])
       .stdout.toString()
       .trim();
-    if (command === "") return contents;
+    if (command === "") return stored;
     const converted = spawnSync("sh", ["-c", `${command} "$@"`, command, path], {
       cwd: repoRoot,
       maxBuffer: Infinity,
@@ -650,6 +653,38 @@ function readObject(
     return converted.status === 0 ? converted.stdout : null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * A working file as Git would store it, after clean filters, line ending and encoding
+ * changes, or null when that is not the given object. A diff shows this form, so for a
+ * Git LFS file it is the pointer. The object goes to a temporary folder because Git can
+ * only print the result once it is written, and viewing must not add to the repository.
+ */
+function convertToStoredForm(
+  repoRoot: string,
+  path: string,
+  contents: Buffer,
+  objectId: string,
+): Buffer | null {
+  const objects = mkdtempSync(join(tmpdir(), "diffdeck-objects-"));
+  try {
+    const git = (args: string[], input?: Buffer) =>
+      spawnSync("git", ["-C", repoRoot, ...args], {
+        input,
+        maxBuffer: Infinity,
+        env: { ...process.env, GIT_OBJECT_DIRECTORY: objects },
+      });
+    // Unlike a diff, writing an object fails on mixed line endings if safecrlf is on.
+    const write = ["-c", "core.safecrlf=false", "hash-object", "-w", "--stdin", `--path=${path}`];
+    const written = git(write, contents);
+    const id = written.stdout.toString().trim();
+    if (written.status !== 0 || !id.startsWith(objectId)) return null;
+    const blob = git(["cat-file", "blob", id]);
+    return blob.status === 0 ? blob.stdout : null;
+  } finally {
+    rmSync(objects, { recursive: true, force: true });
   }
 }
 
