@@ -83,6 +83,7 @@ export function MultiFileScroller(props: {
     [collapsedFilePaths, files, onRequestFileDiff],
   );
 
+  const observedSelection = useRef<string | null>(null);
   const handleScrollerRef = useCallback(
     (ref: HTMLElement | Window | null) => {
       visibleObserverCleanupRef.current?.();
@@ -90,19 +91,26 @@ export function MultiFileScroller(props: {
       if (!(ref instanceof HTMLElement)) return;
       visibleObserverCleanupRef.current = installVisiblePathObserver(ref, {
         lastReportedPathRef,
-        onVisiblePathChange,
+        onVisiblePathChange: (path) => {
+          observedSelection.current = `${scrollSignal}:${path}`;
+          onVisiblePathChange(path);
+        },
         pinnedPathRef,
         suppressObserverUntilRef,
       });
     },
-    [onVisiblePathChange],
+    [onVisiblePathChange, scrollSignal],
   );
 
   const handledScrollRequestRef = useRef<string | null>(null);
   useEffect(() => {
     if (selectedPath == null) return;
     const scrollRequest = `${scrollSignal}:${selectedPath}`;
-    if (handledScrollRequestRef.current === scrollRequest) return;
+    // Scrolling updates the sidebar selection. Don't turn that report into
+    // a jump back to the card's top. Explicit selections advance scrollSignal.
+    const fromScroll = observedSelection.current === scrollRequest;
+    observedSelection.current = null;
+    if (fromScroll || handledScrollRequestRef.current === scrollRequest) return;
     const index = fileIndexByPath.get(selectedPath);
     if (index == null) return;
     handledScrollRequestRef.current = scrollRequest;

@@ -131,6 +131,50 @@ test("watch events offer manual refresh and honor the auto-refresh setting", asy
   }
 });
 
+test("manual scrolling selects a file without snapping it back to the header", async ({
+  diagnostics,
+  page,
+}) => {
+  void diagnostics;
+  const paths = Array.from({ length: 24 }, (_, index) => `step-${index}.txt`);
+  const fixture = createRepo(
+    Object.fromEntries(paths.map((path) => [path, "before\n"])),
+    Object.fromEntries(paths.map((path) => [path, `edited ${path}\n`])),
+  );
+  const server = await launchDiffdeck(fixture.repo);
+  try {
+    await page.goto(`${server.baseURL}/`);
+    const target = page.locator('[data-file-path="step-2.txt"]');
+    await expect(target.getByText("edited step-2.txt", { exact: true })).toBeVisible();
+    // Let the initial navigation's observer suppression expire.
+    await page.waitForTimeout(500);
+    const scroller = page.locator(".app-virtuoso");
+    await scroller.hover();
+    const position = await scroller.evaluate((node) => {
+      const card = node.querySelector('[data-file-path="step-2.txt"]')!;
+      return Math.round(card.getBoundingClientRect().top - node.getBoundingClientRect().top) + 35;
+    });
+    await page.mouse.wheel(0, position);
+    await expect(target).toHaveAttribute("aria-current", "location");
+    await expect.poll(() => new URL(page.url()).searchParams.get("file")).toBe("step-2.txt");
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    expect(await scroller.evaluate((node) => node.scrollTop)).toBe(position);
+
+    // Clicking the same file is still an explicit jump to the header.
+    await page.getByRole("button", { name: /^step-2\.txt,/ }).click();
+    await expect.poll(() => scroller.evaluate((node) => node.scrollTop)).toBeLessThan(position);
+  } finally {
+    await page.goto("about:blank");
+    await server.stop();
+    fixture.cleanup();
+  }
+});
+
 test("a refresh loads only the file that changed", async ({ diagnostics, page }) => {
   void diagnostics;
   const paths = ["kept-a.txt", "edited.txt", "kept-b.txt"];
