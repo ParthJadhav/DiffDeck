@@ -1,4 +1,12 @@
-import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  type ReactNode,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { CornerDownRight, Edit3, MessageSquarePlus, RotateCcw, Search, Trash2 } from "lucide-react";
 import type { NoteDraft } from "../lib/reviewSession.js";
 import { filterNotes, type LabelFilter, type NoteFilter } from "../lib/noteFilters.js";
@@ -42,7 +50,7 @@ export function ReviewNotesHub({
   comments: readonly CommentExportRecord[];
   footer?: ReactNode;
   header?: ReactNode;
-  onDelete: (comment: CommentExportRecord) => void;
+  onDelete: (id: string) => void;
   onJump: (comment: CommentExportRecord) => void;
   onUpdate: (comment: CommentExportRecord) => void;
 }) {
@@ -72,18 +80,17 @@ export function ReviewNotesHub({
 
   // Leaving the editor returns focus to the note card, so the reviewer's place
   // in the queue survives and global shortcuts are live again.
-  const focusNote = (id: string) => {
+  const finishEdit = useCallback((id: string) => {
     pendingFocus.current = id;
-  };
-  const saveEdit = (comment: CommentExportRecord, draft: NoteDraft) => {
-    onUpdate({ ...comment, body: draft.body.trim(), intent: draft.intent });
-    focusNote(comment.id);
     setEditing(null);
-  };
-  const cancelEdit = (id: string) => {
-    focusNote(id);
-    setEditing(null);
-  };
+  }, []);
+  const saveEdit = useCallback(
+    (comment: CommentExportRecord, draft: NoteDraft) => {
+      onUpdate({ ...comment, body: draft.body.trim(), intent: draft.intent });
+      finishEdit(comment.id);
+    },
+    [finishEdit, onUpdate],
+  );
 
   if (comments.length === 0) {
     return (
@@ -215,12 +222,12 @@ export function ReviewNotesHub({
                       key={comment.id}
                       comment={comment}
                       editing={editing?.id === comment.id ? editing : null}
-                      onCancelEdit={() => cancelEdit(comment.id)}
-                      onDelete={() => onDelete(comment)}
-                      onEditChange={(draft) => setEditing({ ...draft, id: comment.id })}
-                      onJump={() => onJump(comment)}
-                      onReopen={() => onUpdate({ ...comment, status: "open" })}
-                      onSave={(draft) => saveEdit(comment, draft)}
+                      onCancelEdit={finishEdit}
+                      onDelete={onDelete}
+                      onEditChange={setEditing}
+                      onJump={onJump}
+                      onUpdate={onUpdate}
+                      onSave={saveEdit}
                     />
                   ))}
                 </div>
@@ -234,25 +241,28 @@ export function ReviewNotesHub({
   );
 }
 
-function NoteCard({
+// The hub keeps the draft while a search hides it. Only the edited card
+// needs to render when the draft changes.
+const NoteCard = memo(function NoteCard({
   comment,
   editing,
   onCancelEdit,
   onDelete,
   onEditChange,
   onJump,
-  onReopen,
+  onUpdate,
   onSave,
 }: {
   comment: CommentExportRecord;
   editing: NoteDraft | null;
-  onCancelEdit: () => void;
-  onDelete: () => void;
-  onEditChange: (draft: NoteDraft) => void;
-  onJump: () => void;
-  onReopen: () => void;
-  onSave: (draft: NoteDraft) => void;
+  onCancelEdit: (id: string) => void;
+  onDelete: (id: string) => void;
+  onEditChange: (draft: NoteDraft & { id: string }) => void;
+  onJump: (comment: CommentExportRecord) => void;
+  onUpdate: (comment: CommentExportRecord) => void;
+  onSave: (comment: CommentExportRecord, draft: NoteDraft) => void;
 }) {
+  const changeDraft = (draft: NoteDraft) => onEditChange({ ...draft, id: comment.id });
   const status = comment.status ?? "open";
   const location = comment.scope === "file" ? "File" : `L${comment.lineNumber}`;
   return (
@@ -280,13 +290,17 @@ function NoteCard({
         ) : null}
         {editing == null ? (
           <div className="app-note-actions ml-auto flex items-center">
-            <NoteAction label={`Jump to note in ${comment.filePath}`} title="Jump" onClick={onJump}>
+            <NoteAction
+              label={`Jump to note in ${comment.filePath}`}
+              title="Jump"
+              onClick={() => onJump(comment)}
+            >
               <CornerDownRight />
             </NoteAction>
             <NoteAction
               label={`Edit note in ${comment.filePath}`}
               title="Edit"
-              onClick={() => onEditChange({ body: comment.body, intent: comment.intent })}
+              onClick={() => changeDraft({ body: comment.body, intent: comment.intent })}
             >
               <Edit3 />
             </NoteAction>
@@ -294,7 +308,7 @@ function NoteCard({
               <NoteAction
                 label={`Reopen note in ${comment.filePath}`}
                 title="Reopen"
-                onClick={onReopen}
+                onClick={() => onUpdate({ ...comment, status: "open" })}
               >
                 <RotateCcw />
               </NoteAction>
@@ -302,7 +316,7 @@ function NoteCard({
             <NoteAction
               label={`Delete note in ${comment.filePath}`}
               title="Delete"
-              onClick={onDelete}
+              onClick={() => onDelete(comment.id)}
               destructive
             >
               <Trash2 />
@@ -317,32 +331,32 @@ function NoteCard({
             ref={focusTextEnd}
             className="min-h-20 resize-y text-xs"
             value={editing.body}
-            onChange={(event) => onEditChange({ ...editing, body: event.target.value })}
+            onChange={(event) => changeDraft({ ...editing, body: event.target.value })}
             onKeyDown={(event) => {
               if (isSubmitShortcut(event.nativeEvent)) {
                 event.preventDefault();
-                if (editing.body.trim().length > 0) onSave(editing);
+                if (editing.body.trim().length > 0) onSave(comment, editing);
               } else if (event.key === "Escape") {
                 event.preventDefault();
-                onCancelEdit();
+                onCancelEdit(comment.id);
               }
             }}
           />
           <div className="mt-1.5">
             <NoteIntentPicker
               intent={editing.intent}
-              onChange={(intent) => onEditChange({ ...editing, intent })}
+              onChange={(intent) => changeDraft({ ...editing, intent })}
             />
           </div>
           <div className="mt-1.5 flex items-center gap-1 text-[11px]">
             <Button
               size="xs"
               disabled={editing.body.trim().length === 0}
-              onClick={() => onSave(editing)}
+              onClick={() => onSave(comment, editing)}
             >
               Save
             </Button>
-            <Button size="xs" variant="ghost" onClick={onCancelEdit}>
+            <Button size="xs" variant="ghost" onClick={() => onCancelEdit(comment.id)}>
               Cancel
             </Button>
             <ComposerHint action="save" />
@@ -362,7 +376,7 @@ function NoteCard({
       ) : null}
     </article>
   );
-}
+});
 
 function NoteAction({
   children,
