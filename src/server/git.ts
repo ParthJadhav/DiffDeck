@@ -186,8 +186,10 @@ export function getRawDiff(
   repoRoot: string,
   diffArgs: readonly string[],
   whitespaceMode?: DiffWhitespaceMode,
+  encoding: "utf8" | "latin1" = "utf8",
+  env = process.env,
 ): string {
-  return runGit(repoRoot, gitDiffArgs(diffArgs, whitespaceMode));
+  return runGit(repoRoot, gitDiffArgs(diffArgs, whitespaceMode), encoding, env);
 }
 
 export function getRawDiffAsync(

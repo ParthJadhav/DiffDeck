@@ -1,7 +1,8 @@
 import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { getFileDiff, LITERAL_PATHS } from "./git.js";
+import type { FileDiffMetadata } from "@pierre/diffs";
+import { getFileDiff, getRawDiff, LITERAL_PATHS } from "./git.js";
 import {
   imageMimeType,
   type DiffWhitespaceMode,
@@ -516,6 +517,109 @@ export function readImageSide(
   // object id that is not necessarily in the object database.
   const target = resolveAuthorizedPath(session.repoRoot, path);
   return target != null && existsSync(target) ? readFileSync(target) : null;
+}
+
+type ComparisonSides = { ok: true; before: Buffer; after: Buffer } | { ok: false; error: string };
+
+/**
+ * Both complete versions of a displayed file. Most reviews hold only the lines around
+ * each change, so those are read again from the same diff with the whole file as context.
+ */
+export function readComparisonSides(
+  session: DiffSession,
+  fileDiff: FileDiffMetadata,
+): ComparisonSides {
+  if (!fileDiff.isPartial) {
+    return {
+      ok: true,
+      before: Buffer.from(fileDiff.deletionLines.join("")),
+      after: Buffer.from(fileDiff.additionLines.join("")),
+    };
+  }
+  // Git prints no ids when only the name or the file mode changed.
+  if (fileDiff.prevObjectId == null || fileDiff.newObjectId == null) {
+    return { ok: false, error: "This file has no content changes to compare." };
+  }
+  return (
+    readWholeSides(session, fileDiff, fileDiff.prevObjectId, fileDiff.newObjectId) ?? {
+      ok: false,
+      error:
+        "Structural comparison is unavailable because the complete file could not be loaded. Refresh in case it changed, then try again.",
+    }
+  );
+}
+
+/**
+ * Repeating the review's own diff leaves submodules, relative paths, filters and text
+ * conversion to Git. The object ids tell whether a file is still the version on display.
+ */
+function readWholeSides(
+  session: DiffSession,
+  { name, prevName = name }: FileDiffMetadata,
+  oldId: string,
+  newId: string,
+): ComparisonSides | null {
+  const shownArgs = session.headPaths.has(name) ? headDiffArgs(session.diffArgs) : session.diffArgs;
+  const options = [...withoutOmissions(optionsOf(shownArgs)), "--text"];
+  const pathspecs = shownArgs.slice(optionsOf(shownArgs).length);
+  // Unlike -U, the environment also reaches the diffs Git runs inside submodules.
+  const env = { ...process.env, GIT_DIFF_OPTS: "--unified=1000000000" };
+  const attempts = [
+    () => getFileDiff(session.repoRoot, options, [prevName, name], "normal", "latin1", env),
+    // Git finds no file in a submodule, or in a --relative folder, by its displayed path.
+    () => getRawDiff(session.repoRoot, [...options, ...pathspecs], "normal", "latin1", env),
+  ];
+  for (const attempt of attempts) {
+    try {
+      const patches = attempt()
+        .split(/(?<=\n)(?=diff --)/)
+        .filter((patch) => patch.startsWith("diff --git "))
+        .map(parsePatch);
+      // A file replaced by a link has one patch for each side.
+      const before = wholeSide(patches, oldId, "-");
+      const after = wholeSide(patches, newId, "+");
+      if (before != null && after != null) return { ok: true, before, after };
+    } catch {
+      // Git can refuse one form of the diff, or print more than fits in memory.
+    }
+  }
+  return null;
+}
+
+/** The version with this object id, from patches that have the whole file as context. */
+function wholeSide(patches: ParsedPatch[], objectId: string, sign: "-" | "+"): Buffer | null {
+  if (/^0+$/.test(objectId)) return Buffer.alloc(0);
+  for (const { header, hunks } of patches) {
+    const ids = header.join("\n").match(/^index ([0-9a-f]+)\.\.([0-9a-f]+)/m);
+    if (ids?.[sign === "-" ? 1 : 2] !== objectId) continue;
+    const hunk = hunks[0];
+    if (hunk == null) {
+      // Only adding or deleting an empty file leaves a text patch without lines.
+      const isEmpty = /^0+$/.test(ids[sign === "-" ? 2 : 1]!);
+      if (isEmpty && !header.some((line) => line.startsWith("Binary files "))) {
+        return Buffer.alloc(0);
+      }
+      continue;
+    }
+    const count = sign === "-" ? hunk.oldCount : hunk.newCount;
+    // A line about the next submodule can follow the patch.
+    const lines = hunkSide(hunk, sign === "-" ? "+" : "-").slice(0, count);
+    if (lines.length === count) return Buffer.from(lines.join(""), "latin1");
+  }
+  return null;
+}
+
+/** Removes options that leave out changes or print one side's spacing for both. */
+function withoutOmissions(options: readonly string[]): string[] {
+  return options.flatMap((option, index) => {
+    if (isOptionValue(options, index)) {
+      return /^(?:-I|--ignore-matching-lines)$/.test(options[index - 1]!) ? [] : [option];
+    }
+    if (/^(?:-I|--ignore-(?!su)|--irreversible-delete$)/.test(option)) return [];
+    const flags = SHORT_WRITE_FLAGS.exec(option)?.[0] ?? "";
+    const kept = flags.replace(/[bwD]/g, "") + option.slice(flags.length);
+    return kept === "-" ? [] : [kept];
+  });
 }
 
 export function getImageMime(path: string): string {
