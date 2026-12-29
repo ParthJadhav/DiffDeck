@@ -1,23 +1,14 @@
 import { buildDiffSession } from "../dist/server/git.js";
-import { createFixtureRepository } from "./fixture-factory.mjs";
-
-function verify(profile, check) {
-  const fixture = createFixtureRepository(profile);
-  try {
-    return check(fixture);
-  } finally {
-    fixture.cleanup();
-  }
-}
+import { verifyFixture } from "./fixture-checks.mjs";
 
 for (const profile of ["unborn", "empty"]) {
-  verify(profile, ({ repo }) => {
+  verifyFixture(profile, ({ repo }) => {
     const session = buildDiffSession(repo, repo, []);
     if (session.files.length !== 0) throw new Error(`${profile} fixture unexpectedly has a diff.`);
   });
 }
 
-verify("review", ({ repo }) => {
+verifyFixture("review", ({ repo }) => {
   const worktree = buildDiffSession(repo, repo, []);
   const cached = buildDiffSession(repo, repo, ["--cached"]);
   if (worktree.files.length === 0 || cached.files.length === 0) {
@@ -25,7 +16,7 @@ verify("review", ({ repo }) => {
   }
 });
 
-verify("conflict", ({ repo }) => {
+verifyFixture("conflict", ({ repo }) => {
   const session = buildDiffSession(repo, repo, []);
   const conflict = session.files.find((file) => file.path === "conflict.txt");
   if (conflict?.hasMergeConflicts !== true || !session.unresolvedFiles.has("conflict.txt")) {
@@ -33,7 +24,7 @@ verify("conflict", ({ repo }) => {
   }
 });
 
-const edge = verify("edge", ({ repo }) => {
+const edge = verifyFixture("edge", ({ repo }) => {
   const started = performance.now();
   const session = buildDiffSession(repo, repo, []);
   const elapsed = performance.now() - started;
@@ -64,7 +55,7 @@ const edge = verify("edge", ({ repo }) => {
   return { elapsed, files: session.files.length };
 });
 
-const hugeCount = verify("huge-count", ({ repo }) => {
+const hugeCount = verifyFixture("huge-count", ({ repo }) => {
   const started = performance.now();
   const session = buildDiffSession(repo, repo, []);
   const elapsed = performance.now() - started;

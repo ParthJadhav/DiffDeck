@@ -1,23 +1,13 @@
 import AxeBuilder from "@axe-core/playwright";
 import { processPatch } from "@pierre/diffs";
-import { expect, openLineComposer, test } from "./test.js";
-
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => {
-    if (sessionStorage.getItem("diffdeck-e2e-initialized") === "true") return;
-    localStorage.clear();
-    sessionStorage.setItem("diffdeck-e2e-initialized", "true");
-  });
-  await page.goto("/");
-  await expect(page.getByRole("main")).toBeVisible();
-  await expect(page.locator('[data-file-path][aria-current="location"]')).toBeVisible();
-});
+import { expect, openDefaultReview, test } from "./test.js";
 
 test("dynamic desktop-to-phone resize keeps a usable patch and explicit file picker", async ({
   diagnostics,
   page,
 }) => {
   void diagnostics;
+  await openDefaultReview(page);
   for (const width of [1440, 1280, 1024]) {
     await page.setViewportSize({ height: width === 1024 ? 768 : 900, width });
     await expect(
@@ -62,7 +52,6 @@ test("flat file mode keeps 23,000 files searchable and selected without DOM expl
 }) => {
   void diagnostics;
   test.setTimeout(45_000);
-  await page.waitForTimeout(500);
   const files = Array.from({ length: 23_000 }, (_, index) => {
     const padded = String(index).padStart(5, "0");
     return {
@@ -108,8 +97,7 @@ test("flat file mode keeps 23,000 files searchable and selected without DOM expl
       status: 200,
     });
   });
-  await page.evaluate(() => localStorage.clear());
-  await page.reload();
+  await page.goto("/");
   await expect(page.getByRole("main")).toBeVisible();
   await page.getByRole("button", { name: "Flat file view" }).click();
   const search = page.getByRole("searchbox", { name: "Search files" });
@@ -140,6 +128,7 @@ test("200% zoom, reduced motion, and forced colors retain the primary path", asy
   page,
 }) => {
   void diagnostics;
+  await openDefaultReview(page);
   await page.setViewportSize({ height: 900, width: 640 });
   await expect(page.getByRole("button", { name: "Files", exact: true })).toBeVisible();
   await expect(page.locator('[data-file-path][aria-current="location"]')).toBeVisible();
@@ -184,7 +173,7 @@ test("session and preference failures keep a clear recovery path", async ({
     await slowSessionGate;
     await route.fulfill({ body: JSON.stringify(sessionPayload), contentType: "application/json" });
   });
-  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.goto("/", { waitUntil: "domcontentloaded" });
   const loadingState = page.getByRole("status");
   await expect(loadingState).toContainText("Loading diff session");
   await expect(loadingState).toHaveAttribute("aria-busy", "true");
@@ -241,6 +230,7 @@ test("destructive confirmations are modal, scoped, cancellable, and restore focu
   page,
 }) => {
   void diagnostics;
+  await openDefaultReview(page);
   const settings = page.getByRole("button", { name: "Diff settings", exact: true });
   await settings.click();
   await page.getByRole("button", { name: "Reset review state" }).click();
@@ -262,18 +252,6 @@ test("destructive confirmations are modal, scoped, cancellable, and restore focu
   await page.getByRole("button", { name: "Cancel" }).click();
   await expect(revertDialog).toBeHidden();
   await expect(fileActions).toBeFocused();
-});
-
-test("rich diff gutter control opens the line comment composer", async ({ diagnostics, page }) => {
-  void diagnostics;
-  await page.goto("/?file=src%2Fapp.ts");
-  const file = page.locator('[data-file-path="src/app.ts"]');
-  await expect(file).toBeVisible();
-
-  const composer = await openLineComposer(file);
-  await composer.fill("Keep this contract explicit.");
-  await file.getByRole("button", { name: "Comment", exact: true }).click();
-  await expect(file.getByText("Keep this contract explicit.", { exact: true })).toBeVisible();
 });
 
 test("accessible patch supports keyboard change navigation and the shared note model", async ({
@@ -398,6 +376,7 @@ test("focus, file view, ordering, and whitespace preferences persist honestly", 
   await page.getByRole("combobox", { name: "Review file order" }).selectOption("status");
   await page.getByRole("button", { name: "Close review filters" }).click();
   await page.getByRole("button", { name: "Diff settings" }).click();
+  await page.getByRole("button", { name: "Dark", exact: true }).click();
   const preferenceUpdated = page.waitForResponse(
     (response) => new URL(response.url()).pathname === "/api/preferences" && response.ok(),
   );
@@ -409,6 +388,7 @@ test("focus, file view, ordering, and whitespace preferences persist honestly", 
     "ignore-eol",
   );
   await page.reload();
+  await expect(page.locator("html")).toHaveClass(/\bdark\b/);
   await expect(page.getByRole("button", { name: "Flat file view" })).toHaveAttribute(
     "aria-pressed",
     "true",

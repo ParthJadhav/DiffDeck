@@ -1,17 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { processPatch } from "@pierre/diffs";
-import { expect, openLineComposer, test } from "./test.js";
-
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => {
-    if (sessionStorage.getItem("diffdeck-e2e-initialized") === "true") return;
-    localStorage.clear();
-    sessionStorage.setItem("diffdeck-e2e-initialized", "true");
-  });
-  await page.goto("/");
-  await expect(page.getByRole("main")).toBeVisible();
-  await expect(page.locator('[data-file-path][aria-current="location"]')).toBeVisible();
-});
+import { expect, openDefaultReview, openLineComposer, test } from "./test.js";
 
 test("command palette lists, filters, and executes review commands", async ({
   diagnostics,
@@ -101,6 +90,7 @@ test("global shortcuts drive files, hunks, surfaces, and composers", async ({
 
 test("viewed lifecycle: mark, skip, persist, filter, and reset", async ({ diagnostics, page }) => {
   void diagnostics;
+  await openDefaultReview(page);
   // The tree orders directories first, so the review opens on assets/blob.bin.
   const first = page.locator('[data-file-path="assets/blob.bin"]');
   await expect(page.locator('[data-file-path][aria-current="location"]')).toHaveAttribute(
@@ -120,6 +110,9 @@ test("viewed lifecycle: mark, skip, persist, filter, and reset", async ({ diagno
 
   await page.reload();
   await expect(page.getByLabel(/^1 of \d+ files viewed$/)).toBeVisible();
+  await expect(
+    first.getByRole("button", { name: "Mark assets/blob.bin unviewed" }),
+  ).toHaveAttribute("aria-pressed", "true");
 
   await page.getByRole("button", { name: /^Filter review, showing/ }).click();
   await page.getByRole("checkbox", { name: "Hide viewed" }).check();
@@ -128,13 +121,20 @@ test("viewed lifecycle: mark, skip, persist, filter, and reset", async ({ diagno
 
   await page.getByRole("button", { name: "Diff settings" }).click();
   await page.getByRole("button", { name: "Reset review state" }).click();
-  await page.getByRole("button", { name: "Reset review", exact: true }).click();
+  const reset = page.getByRole("dialog", { name: "Reset all review progress?" });
+  await reset.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "1");
+  await page.getByRole("button", { name: "Diff settings" }).click();
+  await page.getByRole("button", { name: "Reset review state" }).click();
+  await reset.getByRole("button", { name: "Reset review", exact: true }).click();
+  await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "0");
   await expect(page.getByLabel(/^0 of \d+ files viewed$/)).toBeVisible();
   await expect(page.locator('[data-file-path="assets/blob.bin"]')).toBeVisible();
 });
 
 test("review filters narrow files truthfully and clear honestly", async ({ diagnostics, page }) => {
   void diagnostics;
+  await openDefaultReview(page);
   await page.getByRole("button", { name: /^Filter review, showing/ }).click();
   await expect(page.getByRole("dialog", { name: "Filter review" })).toBeVisible();
   const pathFilter = page.getByRole("textbox", { name: "Filter changed files by path" });
@@ -167,8 +167,10 @@ test("review filters narrow files truthfully and clear honestly", async ({ diagn
   await page.getByRole("checkbox", { name: "Conflicts only" }).check();
   await expect(page.getByText(/^Showing 0 of \d+ changed files$/)).toBeVisible();
   await expect(page.getByText("No files match")).toBeVisible();
+  await expect(page.locator("[data-file-path]")).toHaveCount(0);
 
   await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(page.locator('[data-file-path][aria-current="location"]')).toBeVisible();
   await expect(page.getByRole("checkbox", { name: "Conflicts only" })).not.toBeChecked();
   await expect(
     page.getByRole("button", { name: /^Filter review, showing (\d+) of \1 files$/ }),
@@ -396,6 +398,7 @@ test("a review summary hands off alone, survives reload, clears, and joins notes
   page,
 }) => {
   void diagnostics;
+  await openDefaultReview(page);
   await context.grantPermissions(["clipboard-read", "clipboard-write"], {
     origin: "http://127.0.0.1:4187",
   });
@@ -550,10 +553,9 @@ test("diff settings apply theme, layout, and line numbers live", async ({ diagno
   );
 
   const lineNumbers = dialog.getByRole("checkbox", { name: "Line nums" });
+  await expect(lineNumbers).toBeChecked();
   await lineNumbers.uncheck();
   await expect(lineNumbers).not.toBeChecked();
-  await lineNumbers.check();
-  await expect(lineNumbers).toBeChecked();
 
   await page.keyboard.press("Escape");
   await page.reload();
@@ -561,6 +563,9 @@ test("diff settings apply theme, layout, and line numbers live", async ({ diagno
     .poll(() => page.evaluate(() => document.documentElement.classList.contains("light")))
     .toBe(true);
   await page.getByRole("button", { name: "Diff settings" }).click();
+  await expect(lineNumbers).not.toBeChecked();
+  await lineNumbers.check();
+  await expect(lineNumbers).toBeChecked();
   await expect(
     page
       .getByRole("dialog", { name: "Diff settings" })
@@ -570,6 +575,9 @@ test("diff settings apply theme, layout, and line numbers live", async ({ diagno
 
 test("auto-collapsed large files expand on demand", async ({ diagnostics, page }) => {
   void diagnostics;
+  // A fresh deep link intentionally expands its target. Start a normal
+  // review so the large file inherits its saved auto-collapse state.
+  await openDefaultReview(page);
   await page.goto("/?file=large.txt");
   const file = page.locator('[data-file-path="large.txt"]');
   await expect(file).toBeVisible();
@@ -629,8 +637,7 @@ test("heavy diffs fall back to lightweight rendering", async ({ diagnostics, pag
       status: 200,
     });
   });
-  await page.evaluate(() => localStorage.clear());
-  await page.reload();
+  await page.goto("/");
   const heavyFile = page.locator(`[data-file-path="${heavyPath}"]`);
   await expect(heavyFile).toBeVisible();
   // Files this large start auto-collapsed; the lightweight renderer appears

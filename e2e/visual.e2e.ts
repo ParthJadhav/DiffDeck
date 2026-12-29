@@ -78,7 +78,12 @@ test("dark review note visual", async ({ diagnostics, page }) => {
   await expect(
     page.getByRole("main").getByText("Keep the greeting contract explicit.", { exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("Added review note", { exact: true })).toBeHidden({ timeout: 6_000 });
+  // A hidden-only check can succeed before Sonner mounts the toast, while
+  // the handoff controls are still fading in and Axe sees transient colors.
+  const toast = page.getByText("Added review note", { exact: true });
+  await expect(toast).toBeVisible();
+  await expect(toast).toBeHidden({ timeout: 6_000 });
+  await expect(page.getByRole("region", { name: "Comment actions" })).toHaveCSS("opacity", "1");
   await expectAccessible(page);
   await expect(page).toHaveScreenshot("comment-dark.png", screenshotOptions);
 });

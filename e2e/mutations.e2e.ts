@@ -24,11 +24,22 @@ test("write actions stage and revert whole files against the real repository", a
     const fileA = page.locator('[data-file-path="a.txt"]');
     await expect(fileA).toBeVisible();
 
-    await fileA.getByRole("button", { name: "More actions for a.txt" }).click();
+    const actions = fileA.getByRole("button", { name: "More actions for a.txt" });
+    await actions.click();
+    await page.getByRole("button", { name: "Revert whole file", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "Revert whole file?" })
+      .getByRole("button", { name: "Cancel" })
+      .click();
+    expect(readFileSync(join(fixture.repo, "a.txt"), "utf8")).toBe(
+      "alpha one\nalpha two changed\n",
+    );
+
+    await actions.click();
     await page.getByRole("button", { name: "Stage whole file", exact: true }).click();
     await expect(page.getByText(/^Staged /).first()).toBeVisible();
     await expect(page.locator('[data-file-path="a.txt"]')).toHaveCount(0);
-    expect(git(fixture.repo, "diff", "--cached", "--name-only")).toContain("a.txt");
+    expect(git(fixture.repo, "show", ":a.txt")).toBe("alpha one\nalpha two changed\n");
     expect(git(fixture.repo, "diff", "--name-only")).not.toContain("a.txt");
 
     const fileB = page.locator('[data-file-path="b.txt"]');
@@ -111,7 +122,9 @@ test("watch events offer manual refresh and honor the auto-refresh setting", asy
     writeRepoFile(fixture.repo, "watch-b.txt", "ten CHANGED\ntwenty\n");
     await expect(page.getByText("Repository changes detected")).toBeVisible();
     await page.getByRole("button", { name: "Refresh", exact: true }).click();
-    await expect(page.locator('[data-file-path="watch-b.txt"]')).toBeVisible();
+    await expect(
+      page.locator('[data-file-path="watch-b.txt"]').getByText("ten CHANGED", { exact: true }),
+    ).toBeVisible();
 
     await page.keyboard.press("s");
     const dialog = page.getByRole("dialog", { name: "Diff settings" });
@@ -310,6 +323,7 @@ test("new files left out of the diff are named until they are added", async ({
     await expect(main.getByText(/^Only new files exist here/)).toBeVisible();
     expect(git(fixture.repo, "status", "--porcelain", "-uall")).toBe('?? "src/new file.ts"\n');
 
+    await expect(page.locator('[data-file-path="src/new file.ts"]')).toHaveCount(0);
     git(fixture.repo, "add", "-N", "--", "src/new file.ts");
     await page.getByRole("button", { name: "Refresh diff" }).click();
     await expect(page.locator('[data-file-path="src/new file.ts"]')).toBeVisible();

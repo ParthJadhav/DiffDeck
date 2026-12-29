@@ -1,4 +1,4 @@
-import { expect, type Locator, test as base } from "@playwright/test";
+import { expect, type Locator, type Page, test as base } from "@playwright/test";
 
 export const test = base.extend<{ cpuThrottle: void; diagnostics: string[] }>({
   // E2E_CPU_THROTTLE=6 slows Chromium's CPU like a loaded CI runner, to
@@ -57,6 +57,12 @@ export const test = base.extend<{ cpuThrottle: void; diagnostics: string[] }>({
 });
 
 export { expect } from "@playwright/test";
+
+export async function openDefaultReview(page: Page) {
+  await page.goto("/");
+  await expect(page.getByRole("main")).toBeVisible();
+  await expect(page.locator('[data-file-path][aria-current="location"]')).toBeVisible();
+}
 
 /**
  * Open the line composer on the file's first added line the way a person
