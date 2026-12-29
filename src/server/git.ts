@@ -1001,10 +1001,10 @@ export function buildDiffSessionFromRawDiff(
           : partialFileDiff;
       fileDiff.cacheKey = buildCacheKey("diff", fileDiff.name, rawFileDiff ?? rawDiff);
       const existingFileDiff = fileDiffs.get(fileDiff.name);
-      const mergedFileDiff =
-        existingFileDiff != null && isTypeChangePair(existingFileDiff, fileDiff)
-          ? mergeTypeChangePair(existingFileDiff, fileDiff)
-          : fileDiff;
+      const typeChange = existingFileDiff != null && isTypeChangePair(existingFileDiff, fileDiff);
+      const mergedFileDiff = typeChange
+        ? mergeTypeChangePair(existingFileDiff, fileDiff)
+        : fileDiff;
       fileDiffs.set(mergedFileDiff.name, mergedFileDiff);
       const summary = createSummary(mergedFileDiff);
       if (binary) {
@@ -1018,8 +1018,8 @@ export function buildDiffSessionFromRawDiff(
         summary.hasMergeConflicts = true;
         unresolvedFiles.set(mergedFileDiff.name, contents);
       }
-      const existingSummaryIndex = files.findIndex((entry) => entry.path === mergedFileDiff.name);
-      if (existingFileDiff != null && isTypeChangePair(existingFileDiff, fileDiff)) {
+      if (typeChange) {
+        const existingSummaryIndex = files.findIndex((entry) => entry.path === mergedFileDiff.name);
         if (existingSummaryIndex >= 0) {
           const existingSummary = files[existingSummaryIndex];
           summary.isBinary ||= existingSummary?.isBinary;
