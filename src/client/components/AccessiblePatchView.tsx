@@ -60,11 +60,13 @@ function AccessiblePatchViewContent({
   onRetry,
   onReturnToRich,
 }: AccessiblePatchViewProps) {
-  const allRows = useMemo(
-    () => (fileDiff == null ? [] : buildAccessiblePatchRows(fileDiff)),
+  const { rows, total } = useMemo(
+    () =>
+      fileDiff == null
+        ? { rows: [], total: 0 }
+        : buildAccessiblePatchRows(fileDiff, MAX_ACCESSIBLE_ROWS),
     [fileDiff],
   );
-  const rows = useMemo(() => allRows.slice(0, MAX_ACCESSIBLE_ROWS), [allRows]);
   const changedRows = useMemo(
     () =>
       rows.filter(
@@ -261,7 +263,7 @@ function AccessiblePatchViewContent({
         />
       ) : (
         <AccessiblePatchRows
-          allRowCount={allRows.length}
+          allRowCount={total}
           comments={comments}
           composer={composer}
           filePath={file.path}

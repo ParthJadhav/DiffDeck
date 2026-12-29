@@ -32,23 +32,29 @@ export type AccessiblePatchRow =
       side: "deletions";
     };
 
-export function buildAccessiblePatchRows(fileDiff: FileDiffMetadata): AccessiblePatchRow[] {
+export function buildAccessiblePatchRows(fileDiff: FileDiffMetadata, limit: number) {
+  // Count hidden lines from segment lengths without copying their text or building keys.
+  let total = 0;
   const rows: AccessiblePatchRow[] = [];
   fileDiff.hunks.forEach((hunk, hunkIndex) => {
     let oldLine = hunk.deletionStart;
     let newLine = hunk.additionStart;
-    rows.push({
-      content:
-        hunk.hunkSpecs ??
-        `@@ -${hunk.deletionStart},${hunk.deletionCount} +${hunk.additionStart},${hunk.additionCount} @@${hunk.hunkContext == null ? "" : ` ${hunk.hunkContext}`}`,
-      key: `hunk-${hunkIndex}`,
-      kind: "hunk",
-      newLine: null,
-      oldLine: null,
-    });
+    total += 1;
+    if (rows.length < limit)
+      rows.push({
+        content:
+          hunk.hunkSpecs ??
+          `@@ -${hunk.deletionStart},${hunk.deletionCount} +${hunk.additionStart},${hunk.additionCount} @@${hunk.hunkContext == null ? "" : ` ${hunk.hunkContext}`}`,
+        key: `hunk-${hunkIndex}`,
+        kind: "hunk",
+        newLine: null,
+        oldLine: null,
+      });
     hunk.hunkContent.forEach((segment, segmentIndex) => {
+      total += segment.type === "context" ? segment.lines : segment.deletions + segment.additions;
+      if (rows.length >= limit) return;
       if (segment.type === "context") {
-        for (let offset = 0; offset < segment.lines; offset += 1) {
+        for (let offset = 0; offset < segment.lines && rows.length < limit; offset += 1) {
           rows.push({
             content: normalizePatchLine(fileDiff.additionLines[segment.additionLineIndex + offset]),
             key: `hunk-${hunkIndex}-context-${segmentIndex}-${offset}`,
@@ -61,7 +67,7 @@ export function buildAccessiblePatchRows(fileDiff: FileDiffMetadata): Accessible
         }
         return;
       }
-      for (let offset = 0; offset < segment.deletions; offset += 1) {
+      for (let offset = 0; offset < segment.deletions && rows.length < limit; offset += 1) {
         rows.push({
           content: normalizePatchLine(fileDiff.deletionLines[segment.deletionLineIndex + offset]),
           key: `hunk-${hunkIndex}-deletion-${segmentIndex}-${offset}`,
@@ -72,7 +78,7 @@ export function buildAccessiblePatchRows(fileDiff: FileDiffMetadata): Accessible
         });
         oldLine += 1;
       }
-      for (let offset = 0; offset < segment.additions; offset += 1) {
+      for (let offset = 0; offset < segment.additions && rows.length < limit; offset += 1) {
         rows.push({
           content: normalizePatchLine(fileDiff.additionLines[segment.additionLineIndex + offset]),
           key: `hunk-${hunkIndex}-addition-${segmentIndex}-${offset}`,
@@ -85,7 +91,7 @@ export function buildAccessiblePatchRows(fileDiff: FileDiffMetadata): Accessible
       }
     });
   });
-  return rows;
+  return { rows, total };
 }
 
 function normalizePatchLine(value: string | undefined): string {

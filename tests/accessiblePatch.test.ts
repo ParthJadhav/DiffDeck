@@ -4,7 +4,7 @@ import { buildAccessiblePatchRows } from "../src/client/lib/accessiblePatch.js";
 
 describe("accessible patch rows", () => {
   test("preserves unified patch order and side-specific line numbers", () => {
-    const rows = buildAccessiblePatchRows({
+    const file = {
       additionLines: ["same\n", "new one\n", "new two\n"],
       deletionLines: ["same\n", "old\n"],
       hunks: [
@@ -42,7 +42,9 @@ describe("accessible patch rows", () => {
       splitLineCount: 3,
       type: "change",
       unifiedLineCount: 4,
-    } as FileDiffMetadata);
+    } as FileDiffMetadata;
+    const { rows, total } = buildAccessiblePatchRows(file, 2000);
+    expect(total).toBe(5);
 
     expect(
       rows.map(({ content, kind, newLine, oldLine }) => ({ content, kind, newLine, oldLine })),
@@ -53,5 +55,13 @@ describe("accessible patch rows", () => {
       { content: "new one", kind: "addition", newLine: 11, oldLine: null },
       { content: "new two", kind: "addition", newLine: 12, oldLine: null },
     ]);
+    const multi = { ...file, hunks: [...file.hunks, ...file.hunks] };
+    const all = buildAccessiblePatchRows(multi, 10);
+    for (let limit = 0; limit <= 10; limit++) {
+      expect(buildAccessiblePatchRows(multi, limit)).toEqual({
+        rows: all.rows.slice(0, limit),
+        total: 10,
+      });
+    }
   });
 });
