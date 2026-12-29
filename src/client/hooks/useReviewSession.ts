@@ -4,6 +4,7 @@ import {
   createReviewSession,
   createReviewSessionIdentity,
   deleteReviewComment,
+  removeReviewComments,
   parseReviewSession,
   reconcileReviewSession,
   reconcileCommentAnchors,
@@ -157,7 +158,9 @@ export function useReviewSession(
   }, []);
 
   const clearComments = useCallback(() => {
-    setState((current) => ({ ...current, inlineDrafts: {}, commentExports: [] }));
+    setState((current) =>
+      removeReviewComments(current, new Set(current.commentExports.map((comment) => comment.id))),
+    );
   }, []);
 
   const removeCommentsByStatus = useCallback((status: "resolved" | "stale") => {
@@ -168,19 +171,7 @@ export function useReviewSession(
           removedIds.add(comment.id);
         }
       }
-      if (removedIds.size === 0) return current;
-      return {
-        ...current,
-        inlineDrafts: Object.fromEntries(
-          Object.entries(current.inlineDrafts).flatMap(([path, annotations]) => {
-            const kept = annotations.filter(
-              (annotation) => !removedIds.has(annotation.metadata.id),
-            );
-            return kept.length > 0 ? [[path, kept]] : [];
-          }),
-        ),
-        commentExports: current.commentExports.filter((comment) => !removedIds.has(comment.id)),
-      };
+      return removeReviewComments(current, removedIds);
     });
   }, []);
 

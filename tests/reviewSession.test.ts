@@ -10,9 +10,11 @@ import {
   editInlineDrafts,
   reconcileCommentAnchors,
   reconcileReviewSession,
+  removeReviewComments,
   saveReviewComment,
   serializeReviewSession,
   updateReviewComment,
+  type ReviewAnnotation,
   type ReviewSessionSnapshot,
 } from "../src/client/lib/reviewSession.js";
 
@@ -221,6 +223,41 @@ describe("ReviewSession", () => {
     const deleted = deleteReviewComment(edited, "src/a.ts");
     expect(deleted.commentExports).toEqual([]);
     expect(reviewAnnotations(deleted)).toEqual({});
+  });
+
+  test("clearing notes drops their edits but keeps independent drafts through reload", () => {
+    const draft: ReviewAnnotation = {
+      side: "additions",
+      lineNumber: 2,
+      metadata: { id: "new", body: "Still writing", kind: "comment-form", intent: "nit" },
+    };
+    const editing = (id: string): ReviewAnnotation => ({
+      side: "additions",
+      lineNumber: 1,
+      metadata: { id, body: "Editing", kind: "comment-form", editing: true },
+    });
+    const state = createReviewSession(first);
+    state.viewedPaths = ["src/a.ts"];
+    state.fileCommentDrafts = { "src/b.ts": { body: "File draft" } };
+    state.commentExports = [comment("src/a.ts"), comment("src/b.ts")];
+    state.inlineDrafts = {
+      "src/a.ts": [editing("src/a.ts"), draft],
+      "src/b.ts": [editing("src/b.ts")],
+    };
+
+    const oneRemoved = removeReviewComments(state, new Set(["src/a.ts"]));
+    expect(oneRemoved.commentExports).toEqual([comment("src/b.ts")]);
+    expect(oneRemoved.inlineDrafts).toEqual({
+      "src/a.ts": [draft],
+      "src/b.ts": [editing("src/b.ts")],
+    });
+
+    const cleared = removeReviewComments(state, new Set(["src/a.ts", "src/b.ts"]));
+    expect(cleared.commentExports).toEqual([]);
+    expect(cleared.inlineDrafts).toEqual({ "src/a.ts": [draft] });
+    expect(cleared.fileCommentDrafts).toEqual({ "src/b.ts": { body: "File draft" } });
+    expect(cleared.viewedPaths).toEqual(["src/a.ts"]);
+    expect(parseReviewSession(serializeReviewSession(cleared), first)).toEqual(cleared);
   });
 
   test("keeps a note's label through save, edit and reload; legacy notes stay unlabelled", () => {

@@ -377,6 +377,23 @@ export function deleteReviewComment(state: ReviewSessionState, id: string): Revi
   };
 }
 
+export function removeReviewComments(
+  state: ReviewSessionState,
+  removedIds: ReadonlySet<string>,
+): ReviewSessionState {
+  if (removedIds.size === 0) return state;
+  return {
+    ...state,
+    inlineDrafts: Object.fromEntries(
+      Object.entries(state.inlineDrafts).flatMap(([path, annotations]) => {
+        const kept = annotations.filter((annotation) => !removedIds.has(annotation.metadata.id));
+        return kept.length > 0 ? [[path, kept]] : [];
+      }),
+    ),
+    commentExports: state.commentExports.filter((comment) => !removedIds.has(comment.id)),
+  };
+}
+
 function upsertComment(
   comments: readonly CommentExportRecord[],
   comment: CommentExportRecord,
