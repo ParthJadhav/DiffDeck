@@ -12,6 +12,12 @@ All notable changes to DiffDeck. Versions follow [Semantic Versioning](https://s
 
 ### Fixed
 
+- **A refresh checks every note, not just the ones on screen.** Notes in collapsed, off-screen or
+  filtered-out files stayed stale until you opened the file, so handoffs called them outdated and
+  **Delete stale** removed notes that still applied. DiffDeck now checks them right away. Until a
+  check finishes, or if a diff does not load, the note is kept, reads "Checking" or "Not checked",
+  and is handed off as `[not checked against the latest diff]`. **Retry check** tries again. JSON
+  packets stay version 2 and mark such notes with `unchecked: true`.
 - **Structural diffs compare complete files.** Staged, `HEAD` and commit reviews gave Difftastic only
   the changed parts joined together, which broke the code's structure and line numbers. When a
   complete version cannot be loaded, DiffDeck now says so instead.

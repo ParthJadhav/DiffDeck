@@ -52,7 +52,8 @@ export interface SidebarProps {
   refreshing: boolean;
   repoRoot: string;
   selectedPath: string | null;
-  staleNotesCount: number;
+  /** What needs attention in Notes, such as "2 stale"; empty when nothing does. */
+  notesWarning: string;
   totalFileCount: number;
   totals: { additions: number; deletions: number };
   viewedCount: number;
@@ -87,7 +88,7 @@ export function Sidebar({
   refreshing,
   repoRoot,
   selectedPath,
-  staleNotesCount,
+  notesWarning,
   totalFileCount,
   totals,
   viewedCount,
@@ -304,11 +305,11 @@ export function Sidebar({
         <SidebarTabButton id={tabsId} tab="notes" selected={tab === "notes"} onSelect={setTab}>
           Notes
           <span className="app-tab-count">{notesCount}</span>
-          {staleNotesCount > 0 ? (
+          {notesWarning.length > 0 ? (
             <span
               className="size-1.5 rounded-full bg-warning"
-              title={`${staleNotesCount} stale`}
-              aria-label={`${staleNotesCount} stale`}
+              title={notesWarning}
+              aria-label={notesWarning}
               role="img"
             />
           ) : null}

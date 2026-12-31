@@ -99,7 +99,8 @@ DiffDeck never runs it for you.
 Review state is stored locally in the browser per repository and normalized Git arguments. Viewed
 files, collapsed files, filters, comment drafts, saved comments, and selection survive reloads. On
 refresh, unchanged files keep their progress; changed files are reopened and their comments are
-re-anchored, resolved, or marked stale.
+re-anchored, resolved, or marked stale, even in files that are collapsed or filtered out. If a file's
+diff does not load, its comments are kept as "Not checked" and **Retry check** in Notes tries again.
 
 Comments can be copied as a Markdown review packet, downloaded as versioned JSON, or sent to the
 terminal that launched DiffDeck. Image changes support side-by-side, overlay, and swipe comparison.
@@ -128,7 +129,8 @@ and use the status buttons to narrow the list further. For example, choose Block
 find outstanding blockers. Search the note text and file paths together. For example, `src/ retry`
 finds notes under `src/` that mention retry. Escape clears the search without changing the filters.
 The handoff still includes every note and its label. In Markdown, resolved notes are marked as
-needing no change and stale notes as possibly outdated.
+needing no change, stale notes as possibly outdated, and notes still being checked after a refresh
+as not checked against the latest diff.
 
 After the diff changes, a review summary is left out
 of the packet until you keep or edit it. Before handoff, expand Preview exact packet to

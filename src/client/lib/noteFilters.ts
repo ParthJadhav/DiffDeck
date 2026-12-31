@@ -1,15 +1,20 @@
 import type { CommentExportRecord, NoteIntent } from "./commentExport.js";
+import type { UncheckedNotes } from "./noteChecks.js";
 import type { ReviewCommentStatus } from "./reviewSession.js";
 
 export type NoteFilter = "all" | ReviewCommentStatus;
 export type LabelFilter = "all" | NoteIntent | "unlabelled";
 
-/** Search first, then count labels across matches and statuses within the chosen label. */
+/**
+ * Search first, then count labels across matches and statuses within the chosen label.
+ * Unchecked notes have no known status yet, so only All counts and lists them.
+ */
 export function filterNotes(
   comments: readonly CommentExportRecord[],
   label: LabelFilter,
   filter: NoteFilter,
   query = "",
+  unchecked?: UncheckedNotes,
 ) {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const labels: Record<LabelFilter, number> = {
@@ -30,9 +35,9 @@ export function filterNotes(
     const intent = comment.intent ?? "unlabelled";
     labels[intent]++;
     if (label !== "all" && intent !== label) continue;
-    const status = comment.status ?? "open";
+    const status = unchecked?.has(comment.id) ? null : (comment.status ?? "open");
     counts.all++;
-    counts[status]++;
+    if (status != null) counts[status]++;
     if (filter !== "all" && status !== filter) continue;
     const group = byFile.get(comment.filePath);
     if (group == null) byFile.set(comment.filePath, [comment]);

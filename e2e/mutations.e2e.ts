@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Page } from "@playwright/test";
 import { createConflictRepo, createRepo, git, launchDiffdeck, writeRepoFile } from "./harness.js";
 import { expect, openLineComposer, test } from "./test.js";
 
@@ -394,6 +395,156 @@ test("notes reconcile to stale and resolved states and the re-review summary cle
     await expect(summary).toBeHidden();
     await expect(page.getByText("Resolve me", { exact: true })).toBeHidden();
     await expect(page.getByText("Track alpha", { exact: true }).first()).toBeVisible();
+  } finally {
+    await page.goto("about:blank");
+    await server.stop();
+    fixture.cleanup();
+  }
+});
+
+const numberedRows = (edits: Record<number, string>) =>
+  Array.from({ length: 12 }, (_, index) => `${edits[index + 1] ?? `row ${index + 1}`}\n`).join("");
+
+/** Leaves a line note on each noted file and marks it viewed, which collapses it. */
+async function reviewWithViewedNotes(page: Page, noted: string[]) {
+  const paths = [...noted, "other.txt"];
+  const fixture = createRepo(
+    Object.fromEntries(paths.map((path) => [path, numberedRows({})])),
+    Object.fromEntries(paths.map((path) => [path, numberedRows({ 5: `edit of ${path}` })])),
+  );
+  const server = await launchDiffdeck(fixture.repo);
+  const leaveNotes = async () => {
+    for (const path of noted) {
+      await page.goto(`${server.baseURL}/?file=${path}`);
+      const file = page.locator(`[data-file-path="${path}"]`);
+      await (await openLineComposer(file)).fill(`Note on ${path}`);
+      await file.getByRole("button", { name: "Comment", exact: true }).click();
+      await expect(file.getByText(`Note on ${path}`, { exact: true })).toBeVisible();
+      await file.getByRole("button", { name: `Mark ${path} viewed` }).click();
+      await expect(file.getByRole("button", { name: `Expand ${path}` })).toBeVisible();
+    }
+    await page.goto(`${server.baseURL}/?file=other.txt`);
+    await expect(
+      page.locator('[data-file-path="other.txt"]').getByText("edit of other.txt", { exact: true }),
+    ).toBeVisible();
+  };
+  return { fixture, leaveNotes, server };
+}
+
+test("a refresh checks notes in collapsed files before calling them stale", async ({
+  diagnostics,
+  page,
+}) => {
+  void diagnostics;
+  const { fixture, leaveNotes, server } = await reviewWithViewedNotes(page, [
+    "doubled.txt",
+    "kept.txt",
+  ]);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  try {
+    await leaveNotes();
+    await page.getByRole("tab", { name: /^Notes/ }).click();
+    await page.getByText("Preview exact packet").click();
+    const packet = page.getByLabel("Exact markdown review packet");
+    await expect(packet).toContainText("kept.txt:5 (new file) Context:");
+
+    // The noted line moves down by one in kept.txt and becomes ambiguous in doubled.txt.
+    writeRepoFile(
+      fixture.repo,
+      "kept.txt",
+      `new first row\n${numberedRows({ 5: "edit of kept.txt" })}`,
+    );
+    writeRepoFile(
+      fixture.repo,
+      "doubled.txt",
+      numberedRows({ 5: "edit of doubled.txt", 9: "edit of doubled.txt" }),
+    );
+    const requested: (string | null)[] = [];
+    await page.route(
+      (url) => url.pathname === "/api/file-diff",
+      async (route) => {
+        requested.push(new URL(route.request().url()).searchParams.get("path"));
+        await held;
+        await route.continue();
+      },
+    );
+    await page.getByRole("button", { name: "Refresh diff" }).click();
+
+    const summary = page.getByRole("region", { name: "Re-review summary" });
+    await expect(summary).toBeVisible();
+    await expect(packet).not.toContainText("stale, may be outdated");
+    await expect(packet).toContainText(
+      "kept.txt:5 (new file) [not checked against the latest diff]",
+    );
+    await expect(summary).toContainText("Checking 2 notes");
+    await expect(summary.getByRole("button", { name: "Delete stale" })).toHaveCount(0);
+    await expect(page.getByRole("img", { name: /stale/ })).toHaveCount(0);
+
+    release();
+    await expect(summary).toContainText("1 stale · 0 resolved");
+    await expect(packet).toContainText("doubled.txt:5 (new file) [stale, may be outdated]");
+    await expect(packet).toContainText("kept.txt:6 (new file) Context:");
+    await expect(page.getByRole("img", { name: "1 stale" })).toBeVisible();
+    expect(requested.toSorted()).toEqual(["doubled.txt", "kept.txt"]);
+    // Checking neither opens the file nor moves the selection.
+    await expect(page).toHaveURL(/file=other\.txt/);
+    await expect(page.getByRole("button", { name: "Expand kept.txt" })).toBeVisible();
+
+    await summary.getByRole("button", { name: "Delete stale" }).click();
+    await expect(page.locator("[data-note-id]")).toHaveCount(1);
+    await expect(page.locator("[data-note-id]")).toContainText("Note on kept.txt");
+  } finally {
+    release();
+    await page.goto("about:blank");
+    await server.stop();
+    fixture.cleanup();
+  }
+});
+
+test("a note in a filtered-out file survives a failed check until a retry succeeds", async ({
+  page,
+}) => {
+  const { fixture, leaveNotes, server } = await reviewWithViewedNotes(page, ["kept.txt"]);
+  try {
+    await leaveNotes();
+    await page.getByRole("button", { name: /^Filter review, showing/ }).click();
+    await page.getByRole("textbox", { name: "Filter changed files by path" }).fill("other");
+    await page.getByRole("button", { name: "Close review filters" }).click();
+    await expect(page.locator('[data-file-path="kept.txt"]')).toHaveCount(0);
+
+    writeRepoFile(
+      fixture.repo,
+      "kept.txt",
+      numberedRows({ 5: "edit of kept.txt", 11: "unrelated edit" }),
+    );
+    let attempts = 0;
+    await page.route(
+      (url) => url.pathname === "/api/file-diff" && url.searchParams.get("path") === "kept.txt",
+      async (route) => {
+        attempts += 1;
+        if (attempts > 1) await route.continue();
+        else await route.fulfill({ json: { error: "Git is busy." }, status: 500 });
+      },
+    );
+    await page.getByRole("button", { name: "Refresh diff" }).click();
+    await page.getByRole("tab", { name: /^Notes/ }).click();
+    const summary = page.getByRole("region", { name: "Re-review summary" });
+    const card = page.locator("[data-note-id]");
+    await expect(card).toContainText("Not checked");
+    await expect(card).toContainText("Note on kept.txt");
+    await expect(page.getByRole("img", { name: "1 not checked" })).toBeVisible();
+    await expect(summary.getByRole("button", { name: "Delete stale" })).toHaveCount(0);
+    expect(attempts).toBe(1);
+
+    await summary.getByRole("button", { name: "Retry check" }).click();
+    await expect(summary).toBeHidden();
+    await expect(card).toHaveAttribute("data-status", "open");
+    await expect(card).toContainText("L5");
+    expect(attempts).toBe(2);
+    await expect(page.locator('[data-file-path="kept.txt"]')).toHaveCount(0);
   } finally {
     await page.goto("about:blank");
     await server.stop();

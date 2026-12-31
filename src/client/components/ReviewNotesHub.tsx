@@ -3,6 +3,7 @@ import { CornerDownRight, Edit3, MessageSquarePlus, RotateCcw, Search, Trash2 } 
 import type { NoteDraft } from "../lib/reviewSession.js";
 import { filterNotes, type LabelFilter, type NoteFilter } from "../lib/noteFilters.js";
 import type { CommentExportRecord } from "../lib/commentExport.js";
+import type { NoteCheck, UncheckedNotes } from "../lib/noteChecks.js";
 import { cn } from "../lib/cn.js";
 import { splitPath } from "../lib/fileListRows.js";
 import { focusTextEnd, isSubmitShortcut } from "../lib/keyboard.js";
@@ -38,6 +39,7 @@ export function ReviewNotesHub({
   onDelete,
   onJump,
   onUpdate,
+  unchecked,
 }: {
   comments: readonly CommentExportRecord[];
   footer?: ReactNode;
@@ -45,6 +47,7 @@ export function ReviewNotesHub({
   onDelete: (comment: CommentExportRecord) => void;
   onJump: (comment: CommentExportRecord) => void;
   onUpdate: (comment: CommentExportRecord) => void;
+  unchecked: UncheckedNotes;
 }) {
   const [query, setQuery] = useState("");
   const search = useRef<HTMLInputElement>(null);
@@ -66,8 +69,8 @@ export function ReviewNotesHub({
     });
   }, [editing, searching]);
   const { labels, counts, groups } = useMemo(
-    () => filterNotes(comments, label, filter, query),
-    [comments, label, filter, query],
+    () => filterNotes(comments, label, filter, query, unchecked),
+    [comments, label, filter, query, unchecked],
   );
 
   // Leaving the editor returns focus to the note card, so the reviewer's place
@@ -213,6 +216,7 @@ export function ReviewNotesHub({
                   {notes.map((comment) => (
                     <NoteCard
                       key={comment.id}
+                      check={unchecked.get(comment.id)}
                       comment={comment}
                       editing={editing?.id === comment.id ? editing : null}
                       onCancelEdit={() => cancelEdit(comment.id)}
@@ -234,7 +238,27 @@ export function ReviewNotesHub({
   );
 }
 
+const noteStates = {
+  checking: {
+    badge: "Checking",
+    detail: "The file changed. Looking for this note's line in the latest diff.",
+  },
+  failed: {
+    badge: "Not checked",
+    detail: "The latest diff of this file did not load, so this note's line may have moved.",
+  },
+  resolved: {
+    badge: "Resolved",
+    detail: "The original source line is no longer present.",
+  },
+  stale: {
+    badge: "Stale",
+    detail: "The source changed and this note could not be re-anchored safely.",
+  },
+} as const;
+
 function NoteCard({
+  check,
   comment,
   editing,
   onCancelEdit,
@@ -244,6 +268,7 @@ function NoteCard({
   onReopen,
   onSave,
 }: {
+  check?: NoteCheck;
   comment: CommentExportRecord;
   editing: NoteDraft | null;
   onCancelEdit: () => void;
@@ -253,7 +278,8 @@ function NoteCard({
   onReopen: () => void;
   onSave: (draft: NoteDraft) => void;
 }) {
-  const status = comment.status ?? "open";
+  const status = check ?? comment.status ?? "open";
+  const state = status === "open" ? null : noteStates[status];
   const location = comment.scope === "file" ? "File" : `L${comment.lineNumber}`;
   return (
     <article
@@ -267,15 +293,15 @@ function NoteCard({
           {location}
         </span>
         {editing == null ? <NoteIntentBadge intent={comment.intent} /> : null}
-        {status !== "open" ? (
+        {state != null ? (
           <span
             className={cn(
               "rounded px-1 py-px text-[9.5px] font-semibold uppercase",
               status === "stale" && "bg-warning-muted text-warning-foreground",
-              status === "resolved" && "bg-muted text-muted-foreground",
+              status !== "stale" && "bg-muted text-muted-foreground",
             )}
           >
-            {status}
+            {state.badge}
           </span>
         ) : null}
         {editing == null ? (
@@ -290,7 +316,7 @@ function NoteCard({
             >
               <Edit3 />
             </NoteAction>
-            {status !== "open" ? (
+            {status !== "open" && check == null ? (
               <NoteAction
                 label={`Reopen note in ${comment.filePath}`}
                 title="Reopen"
@@ -353,12 +379,8 @@ function NoteCard({
           {comment.body}
         </p>
       )}
-      {status !== "open" ? (
-        <p className="mt-1 text-[10.5px] leading-4 text-muted-foreground">
-          {status === "stale"
-            ? "The source changed and this note could not be re-anchored safely."
-            : "The original source line is no longer present."}
-        </p>
+      {state != null ? (
+        <p className="mt-1 text-[10.5px] leading-4 text-muted-foreground">{state.detail}</p>
       ) : null}
     </article>
   );

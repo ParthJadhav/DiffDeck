@@ -145,4 +145,36 @@ describe("ReviewPacket", () => {
       "stale",
     ]);
   });
+
+  test("hands off an unchecked note as open and says it was not checked", () => {
+    const input = {
+      comments: [
+        { ...packet.comments[0]!, id: "u", intent: "blocking" as const, status: "stale" as const },
+        { ...packet.comments[0]!, id: "s", status: "stale" as const },
+        { ...packet.comments[0]!, id: "o" },
+      ],
+      diffArgs: [],
+      repoRoot: "/repo",
+      snapshotId: "abc",
+      totalFiles: 2,
+      unchecked: new Map([["u", "failed"] as const]),
+      viewedFiles: 0,
+    };
+    const handoff = createReviewPacket(input);
+    const markdown = formatReviewPacketMarkdown(handoff);
+    expect(markdown.split("\n").filter((line) => /^\d+\. /.test(line))).toEqual([
+      "1. src/a.ts:3 (new file) [blocking] [not checked against the latest diff]",
+      "2. src/a.ts:3 (new file) [stale, may be outdated]",
+      "3. src/a.ts:3 (new file)",
+    ]);
+
+    const json = JSON.parse(formatReviewPacketJson(handoff));
+    expect(json.version).toBe(2);
+    expect(json.comments[0]).toMatchObject({ id: "u", status: "open", unchecked: true });
+    expect(json.comments[1].status).toBe("stale");
+    expect("unchecked" in json.comments[1]).toBe(false);
+    expect("unchecked" in json.comments[2]).toBe(false);
+    // The review's own record is untouched, so the check can still settle it.
+    expect(input.comments[0]!.status).toBe("stale");
+  });
 });

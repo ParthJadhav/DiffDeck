@@ -42,3 +42,13 @@ test("search matches all words across the path and body before counting labels a
   expect(filterNotes(notes, "all", "all", "b.ts a.ts").groups).toEqual([]);
   expect(filterNotes(notes, "all", "all", "  ")).toEqual(filterNotes(notes, "all", "all"));
 });
+
+test("unchecked notes are listed and counted only under All", () => {
+  const unchecked = new Map([["c", "checking"] as const]);
+  const all = filterNotes(notes, "all", "all", "", unchecked);
+  expect(all.counts).toEqual({ all: 5, open: 3, resolved: 1, stale: 0 });
+  expect(all.labels.blocking).toBe(3);
+  expect(all.groups).toContainEqual(["b.ts", [notes[2]]]);
+  expect(filterNotes(notes, "all", "stale", "", unchecked).groups).toEqual([]);
+  expect(filterNotes(notes, "all", "open", "b.ts", unchecked).groups).toEqual([]);
+});
