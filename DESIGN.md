@@ -26,7 +26,8 @@ The sidebar is ordered by how often a reviewer needs each part, top to bottom:
    bar that turns green at completion, and total `+/−`. Refresh, accessible view, and settings are
    icon actions here; reset lives at the bottom of settings because it is rare and destructive.
 2. **Files | Notes tabs** — two places, not a stack. Files shows the visible count (`4/16` when
-   filtered); Notes shows the note count and a warning dot when any note went stale.
+   filtered); Notes shows the note count and a warning dot when any note went stale or
+   could not be checked.
 3. **Files tab** — one search field (`/`) that only narrows the list (a finder), the tree/flat
    switch, and the filter button whose popover also holds review order. Active filters are stated
    under the toolbar with a one-click Clear, because they change the whole review.
@@ -128,7 +129,8 @@ annotation composer (80), and modal confirmation (top layer).
 - **Skeleton/empty/error:** reserve space, state the affected scope, and provide a retry or next step
   when one exists. `Nothing to diff` and `No files match` are never conflated.
 - **Review notes:** open, stale, and resolved are textually named. Stale notes can be edited/reopened;
-  resolved notes retain context. Jump focuses the source annotation.
+  resolved notes retain context. After a refresh, a note reads Checking until its file's diff loads,
+  and Not checked with a retry if it does not. Jump focuses the source annotation.
 
 ## Keyboard ownership
 

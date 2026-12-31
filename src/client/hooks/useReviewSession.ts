@@ -27,6 +27,7 @@ import {
   type ReviewSessionState,
 } from "../lib/reviewSession.js";
 import type { ReviewFilters } from "../lib/fileFilters.js";
+import type { UncheckedNotes } from "../lib/noteChecks.js";
 
 export interface UseReviewSessionResult {
   state: ReviewSessionState;
@@ -48,7 +49,8 @@ export interface UseReviewSessionResult {
   setReviewSummary: (body: string) => void;
   setSelectedPath: (path: string | null) => void;
   setViewed: (path: string, value: boolean) => void;
-  removeCommentsByStatus: (status: "resolved" | "stale") => void;
+  /** Unchecked notes stay, because their saved status is not confirmed. */
+  removeCommentsByStatus: (status: "resolved" | "stale", unchecked?: UncheckedNotes) => void;
   resetReview: () => void;
   updateAnnotations: (
     path: string,
@@ -189,17 +191,20 @@ export function useReviewSession(
     );
   }, []);
 
-  const removeCommentsByStatus = useCallback((status: "resolved" | "stale") => {
-    setState((current) => {
-      const removedIds = new Set<string>();
-      for (const comment of current.commentExports) {
-        if (comment.status === status) {
-          removedIds.add(comment.id);
+  const removeCommentsByStatus = useCallback(
+    (status: "resolved" | "stale", unchecked?: UncheckedNotes) => {
+      setState((current) => {
+        const removedIds = new Set<string>();
+        for (const comment of current.commentExports) {
+          if (comment.status === status && !unchecked?.has(comment.id)) {
+            removedIds.add(comment.id);
+          }
         }
-      }
-      return removeReviewComments(current, removedIds);
-    });
-  }, []);
+        return removeReviewComments(current, removedIds);
+      });
+    },
+    [],
+  );
 
   const resetReview = useCallback(() => {
     // Count work from other tabs as seen, so the save removes it too.

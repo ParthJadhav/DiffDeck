@@ -41,6 +41,7 @@ import { buildDiffDeepLink, buildSelectedFileUrl, readDiffLocation } from "./lib
 import { getHunkNavigation, type HunkTarget } from "./lib/hunkNavigation.js";
 import { emitAppEvent, onAppEvent } from "./lib/appEvents.js";
 import { languagesToPreload } from "./lib/preloadLanguages.js";
+import { getNoteChecks } from "./lib/noteChecks.js";
 import { getReviewNavigation } from "./lib/reviewNavigation.js";
 import { orderDiffFiles } from "./lib/fileOrder.js";
 import { cn } from "./lib/cn.js";
@@ -281,6 +282,16 @@ function useDiffDeckSessionModel({
     requestPath(selectedPath);
   }, [requestPath, selectedPath, sessionFilesByPath]);
 
+  // Notes cannot wait for their file to be opened: it may be collapsed, far off
+  // screen or filtered out. Failed files wait for a retry instead.
+  const noteChecks = useMemo(
+    () => getNoteChecks(commentExports, sessionFilesByPath, fileDiffs, fileDiffErrors),
+    [commentExports, fileDiffErrors, fileDiffs, sessionFilesByPath],
+  );
+  useEffect(() => {
+    for (const path of noteChecks.checkingPaths) requestPath(path);
+  }, [noteChecks, requestPath]);
+
   useEffect(() => {
     if (deepLinkIdentityRef.current === reviewSession.state.identity) return;
     deepLinkIdentityRef.current = reviewSession.state.identity;
@@ -503,6 +514,19 @@ function useDiffDeckSessionModel({
     [orderedFiles, viewedFilePaths],
   );
 
+  const notesWarning = useMemo(() => {
+    let stale = 0;
+    let failed = 0;
+    for (const comment of commentExports) {
+      const check = noteChecks.notes.get(comment.id);
+      if (check === "failed") failed += 1;
+      else if (check == null && comment.status === "stale") stale += 1;
+    }
+    return [stale > 0 && `${stale} stale`, failed > 0 && `${failed} not checked`]
+      .filter(Boolean)
+      .join(" · ");
+  }, [commentExports, noteChecks]);
+
   const sidebarProps = {
     commits: session.commits,
     diffArgs: session.diffArgs,
@@ -513,6 +537,7 @@ function useDiffDeckSessionModel({
     newFiles: session.newFiles,
     noteCounts,
     notesCount: commentExports.length,
+    notesWarning,
     onFileOrderChange: reviewSession.setFileOrder,
     onFileViewModeChange: reviewSession.setFileViewMode,
     onFiltersChange: reviewSession.setFilters,
@@ -522,7 +547,6 @@ function useDiffDeckSessionModel({
     refreshing,
     repoRoot: session.repoRoot,
     selectedPath,
-    staleNotesCount: commentExports.filter((comment) => comment.status === "stale").length,
     totalFileCount: orderedFiles.length,
     totals: diffTotals,
     viewedCount,
@@ -577,9 +601,11 @@ function useDiffDeckSessionModel({
     handleViewedFileChange,
     hunkNavigation,
     isDesktopLayout,
+    noteChecks,
     orderedCommentExports,
     orderedFiles,
     resetConfirmationOpen,
+    retryPath,
     reviewNavigation,
     reviewSession,
     selectedPath,
@@ -604,9 +630,11 @@ function DiffDeckSessionView({
   handleViewedFileChange,
   hunkNavigation,
   isDesktopLayout,
+  noteChecks,
   orderedCommentExports,
   orderedFiles,
   resetConfirmationOpen,
+  retryPath,
   reviewNavigation,
   reviewSession,
   selectedPath,
@@ -626,6 +654,7 @@ function DiffDeckSessionView({
     snapshotId: session.snapshotId,
     summary: reviewSummary?.snapshotId === session.snapshotId ? reviewSummary.body : "",
     totalFiles: orderedFiles.length,
+    unchecked: noteChecks.notes,
     viewedFiles: viewedFilePaths.size,
   };
   const accessible = reviewSession.state.reviewSurface === "accessible";
@@ -679,12 +708,19 @@ function DiffDeckSessionView({
         header={
           <ReReviewSummary
             comments={orderedCommentExports}
-            onRemoveStatus={reviewSession.removeCommentsByStatus}
+            onRemoveStatus={(status) =>
+              reviewSession.removeCommentsByStatus(status, noteChecks.notes)
+            }
+            onRetryChecks={() => {
+              for (const path of noteChecks.failedPaths) retryPath(path);
+            }}
+            unchecked={noteChecks.notes}
           />
         }
         onDelete={(comment) => reviewSession.deleteComment(comment.id)}
         onJump={handleJumpToComment}
         onUpdate={reviewSession.updateComment}
+        unchecked={noteChecks.notes}
       />
     ),
   } satisfies SidebarProps;

@@ -482,3 +482,18 @@ test("removing resolved notes keeps open notes and their drafts", () => {
   expect(bodies(reloaded)).toEqual(["Remove me"]);
   expect(reloaded.review.state.inlineDrafts["reviewed.txt"]).toHaveLength(1);
 });
+
+test("deleting stale notes keeps the ones that are not checked yet", () => {
+  const tab = new Tab(first);
+  for (const id of ["waiting", "confirmed"]) {
+    tab.act((review) => review.saveComment(note(id, id, first.snapshotId, "edited.txt")));
+  }
+  tab.show(second);
+  expect(tab.review.state.commentExports.map(({ status }) => status)).toEqual(["stale", "stale"]);
+
+  tab.act((review) => review.removeCommentsByStatus("stale", new Map([["waiting", "checking"]])));
+  expect(bodies(tab)).toEqual(["waiting"]);
+  expect(new Tab(second).review.state.commentExports).toMatchObject([
+    { id: "waiting", status: "stale" },
+  ]);
+});

@@ -24,6 +24,7 @@ const statusHandoffLabels = new Map<unknown, string>([
   ["resolved", "resolved, no change needed"],
   ["stale", "stale, may be outdated"],
 ]);
+const uncheckedHandoffLabel = "not checked against the latest diff";
 
 export function parseNoteIntent(value: unknown): NoteIntent | undefined {
   return NOTE_INTENTS.find((intent) => intent === value);
@@ -64,7 +65,9 @@ export function buildCommentContext({
   return [];
 }
 
-export function formatCommentExport(records: CommentExportRecord[]): string {
+export function formatCommentExport(
+  records: Array<CommentExportRecord & { unchecked?: true }>,
+): string {
   if (records.length === 0) return "";
 
   const blocks = records.map((record, index) => {
@@ -73,7 +76,9 @@ export function formatCommentExport(records: CommentExportRecord[]): string {
     const contextBlock = formatContextBlock(record);
     const intent = parseNoteIntent(record.intent);
     const intentLabel = intent ? ` [${intentHandoffLabels[intent]}]` : "";
-    const status = statusHandoffLabels.get(record.status);
+    const status = record.unchecked
+      ? uncheckedHandoffLabel
+      : statusHandoffLabels.get(record.status);
     const statusLabel = status ? ` [${status}]` : "";
 
     return [

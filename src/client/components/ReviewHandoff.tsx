@@ -33,6 +33,7 @@ function useReviewPacket({
   snapshotId,
   summary,
   totalFiles,
+  unchecked,
   viewedFiles,
 }: ReviewPacketInput) {
   const packet = useMemo(
@@ -44,9 +45,10 @@ function useReviewPacket({
         snapshotId,
         summary,
         totalFiles,
+        unchecked,
         viewedFiles,
       }),
-    [comments, diffArgs, repoRoot, snapshotId, summary, totalFiles, viewedFiles],
+    [comments, diffArgs, repoRoot, snapshotId, summary, totalFiles, unchecked, viewedFiles],
   );
   const markdown = useMemo(() => formatReviewPacketMarkdown(packet), [packet]);
   const json = useMemo(() => formatReviewPacketJson(packet), [packet]);

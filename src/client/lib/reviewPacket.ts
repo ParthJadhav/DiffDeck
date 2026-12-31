@@ -1,4 +1,5 @@
 import { formatCommentExport, parseNoteIntent, type CommentExportRecord } from "./commentExport.js";
+import type { UncheckedNotes } from "./noteChecks.js";
 
 export const REVIEW_PACKET_VERSION = 2;
 
@@ -10,6 +11,8 @@ export interface ReviewPacketInput {
   /** Overall reviewer note; blank means none. */
   summary?: string;
   totalFiles: number;
+  /** Notes whose line has not been looked up in this snapshot's diff. */
+  unchecked?: UncheckedNotes;
   viewedFiles: number;
 }
 
@@ -23,6 +26,8 @@ export interface ReviewPacket {
     CommentExportRecord & {
       contextLines: Array<CommentExportRecord["contextLines"][number]>;
       status: "open" | "resolved" | "stale";
+      /** Present only when true, so older v2 readers see an open note. */
+      unchecked?: true;
     }
   >;
 }
@@ -40,6 +45,7 @@ export function createReviewPacket(input: ReviewPacketInput): ReviewPacket {
     ...(summary.length > 0 ? { summary } : {}),
     comments: input.comments.map(({ intent: rawIntent, ...comment }) => {
       const intent = parseNoteIntent(rawIntent);
+      const unchecked = input.unchecked?.has(comment.id) === true;
       return {
         ...comment,
         // Only labelled notes carry `intent`, so unlabelled packets are unchanged.
@@ -49,7 +55,8 @@ export function createReviewPacket(input: ReviewPacketInput): ReviewPacket {
           ...line,
           content: normalizeLine(line.content),
         })),
-        status: comment.status ?? "open",
+        status: unchecked ? "open" : (comment.status ?? "open"),
+        ...(unchecked ? { unchecked } : {}),
         scope: comment.scope ?? "line",
       };
     }),
